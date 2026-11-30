@@ -64,14 +64,22 @@ class SecureRAGEngine:
         *,
         bearer_token: str,
         request: RetrievalQuery,
+        dpop_proof_jwt: str | None = None,
+        expected_htm: str | None = None,
+        expected_htu: str | None = None,
+        presented_mtls_x5t_s256: str | None = None,
         now_epoch: int | None = None,
     ) -> RetrievalResponse:
-        """Verify RFC 8693 token, execute kernel-RLS hybrid search + rerank, and emit receipt."""
+        """Verify RFC 8693 token + DPoP/mTLS, execute RLS hybrid search + rerank + abstention."""
         t0 = time.perf_counter()
         try:
             claims = self._broker.verify_and_check_revocation(
                 bearer_token,
                 required_scope="rag:read",
+                dpop_proof_jwt=dpop_proof_jwt,
+                expected_htm=expected_htm,
+                expected_htu=expected_htu,
+                presented_mtls_x5t_s256=presented_mtls_x5t_s256,
                 now_epoch=now_epoch,
             )
         except TokenVerificationError as exc:
@@ -122,12 +130,43 @@ class SecureRAGEngine:
             )
             if rar_allowed_sources is not None:
                 chunks = [c for c in chunks if c.source_system in rar_allowed_sources]
+            if request.source_systems:
+                req_sources = set(request.source_systems)
+                chunks = [c for c in chunks if c.source_system in req_sources]
+            if request.department_filter:
+                dept_norm = request.department_filter.strip().upper()
+                chunks = [c for c in chunks if c.department_owner.upper() == dept_norm]
+
             if request.enable_reranker and chunks:
                 chunks = self._reranker.rerank(request.query, chunks, top_k=request.top_k)
             else:
                 chunks = chunks[: request.top_k]
 
+            abstained = False
+            abstention_reason: str | None = None
+            if request.min_relevance_score > 0.0:
+                if not chunks:
+                    abstained = True
+                    abstention_reason = "no_authorized_evidence_found"
+                else:
+                    best = max(
+                        (
+                            c.rerank_score
+                            if c.rerank_score is not None
+                            else max(c.dense_score, c.lexical_score)
+                        )
+                        for c in chunks
+                    )
+                    if best < request.min_relevance_score:
+                        abstained = True
+                        abstention_reason = (
+                            f"insufficient_evidence_confidence:{best:.4f}<{request.min_relevance_score:.4f}"
+                        )
+                        chunks = []
+                        self._sli.inc_counter("aegis_rag_abstentions_total", 1.0)
+
             span.set_attribute("gen_ai.retrieval.returned_chunks", len(chunks))
+            span.set_attribute("gen_ai.retrieval.abstained", abstained)
             span.set_attribute("aegis.db_role", db_role)
             span.set_attribute("aegis.rls_forced", rls_forced)
             self._sli.inc_counter(
@@ -146,6 +185,7 @@ class SecureRAGEngine:
                 detail={
                     "returned_chunk_ids": [c.chunk_id for c in chunks],
                     "returned_count": len(chunks),
+                    "abstained": abstained,
                     "effective_clearance": int(claims.clearance),
                     "db_role": db_role,
                     "rls_forced": rls_forced,
@@ -172,6 +212,8 @@ class SecureRAGEngine:
                 query=request.query,
                 results=chunks,
                 security_receipt=receipt,
+                abstained=abstained,
+                abstention_reason=abstention_reason,
             )
 
     def verify_citations(

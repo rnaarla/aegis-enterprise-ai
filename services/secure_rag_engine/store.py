@@ -170,6 +170,7 @@ class PostgresRLSRetrievalStore:
                         page_or_record_ref,
                         classification,
                         content,
+                        department_owner,
                         aegis_cosine_similarity(embedding, %s::double precision[]) AS dense_score,
                         ts_rank_cd(search_tsv, websearch_to_tsquery('english', %s)) AS lexical_score
                     FROM rag_chunks
@@ -192,7 +193,8 @@ class PostgresRLSRetrievalStore:
                     content,
                     dense_score,
                     lexical_score,
-                    (1.0 / (60.0 + dense_rank)) + (1.0 / (60.0 + lex_rank)) AS rrf_score
+                    (1.0 / (60.0 + dense_rank)) + (1.0 / (60.0 + lex_rank)) AS rrf_score,
+                    department_owner
                 FROM ranked
                 ORDER BY rrf_score DESC, dense_score DESC
                 LIMIT %s
@@ -214,7 +216,38 @@ class PostgresRLSRetrievalStore:
                 dense_score=round(float(r[8]), 6),
                 lexical_score=round(float(r[9]), 6),
                 rrf_score=round(float(r[10]), 6),
+                department_owner=str(r[11]),
             )
             for r in rows
         ]
         return results, active_role, rls_forced
+
+    def upsert_rebac_hierarchy_and_tuples(
+        self,
+        *,
+        edges: list[ReBACGroupHierarchyEdge],
+        tuples: list[ReBACTuple],
+    ) -> None:
+        """SCIM 2.0 write-through upsert into `rebac_group_hierarchy` and `rebac_tuples`."""
+        if edges:
+            self.ingest_group_hierarchy(edges)
+        if tuples:
+            self.ingest_chunks([], tuples)
+
+    def remove_subject_grants(self, *, tenant_id: str, subject_id: str) -> None:
+        """SCIM 2.0 user deactivation/deprovisioning cascade purging user ReBAC grants."""
+        with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            cur.execute(
+                """
+                DELETE FROM rebac_tuples
+                WHERE tenant_id = %s AND subject_type = 'user' AND subject_id = %s
+                """,
+                (tenant_id, subject_id),
+            )
+            cur.execute(
+                """
+                DELETE FROM rebac_group_hierarchy
+                WHERE tenant_id = %s AND child_type = 'user' AND child_id = %s
+                """,
+                (tenant_id, subject_id),
+            )

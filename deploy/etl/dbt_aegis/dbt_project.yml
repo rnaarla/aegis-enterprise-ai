@@ -1,0 +1,14 @@
+name: aegis_legacy_etl
+version: "1.0.0"
+config-version: 2
+profile: aegis_postgres_rls
+
+model-paths: ["models"]
+
+models:
+  aegis_legacy_etl:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: incremental
+      +unique_key: chunk_id

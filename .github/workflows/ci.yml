@@ -84,9 +84,10 @@ jobs:
           terraform -chdir=deploy/terraform/design_partner_aws_vpc init -backend=false -input=false
           terraform -chdir=deploy/terraform/design_partner_aws_vpc validate
 
-      - name: Verify Design-Partner 8-Service Production Boot & Run 3-Tier Suite (>=95% Coverage)
+      - name: Verify Design-Partner 8-Service Production Boot, VPC Chaos GameDay & 3-Tier Suite (>=95% Coverage)
         run: |
           PYTHONPATH=packages:services:enterprise:. .venv/bin/python -m scripts.verify_design_partner_vpc
+          PYTHONPATH=packages:services:enterprise:. .venv/bin/python -m scripts.run_vpc_chaos_gameday
           PYTHONPATH=packages:services:enterprise:. .venv/bin/python -m pytest -v \
             --cov=packages --cov=services --cov=enterprise --cov=enterprise_twin \
             --cov-report=term-missing --cov-fail-under=95 tests

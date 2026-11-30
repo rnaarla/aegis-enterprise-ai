@@ -28,6 +28,14 @@ from temporal_approval_gate.slack_signature import (
     sign_slack_webhook_payload,
     verify_slack_webhook_signature,
 )
+from temporal_approval_gate.teams_and_temporal import (
+    TeamsDecisionPayload,
+    TeamsWebhookVerificationError,
+    TemporalWorkflowDispatcherPort,
+    sign_teams_webhook_hmac,
+    verify_teams_webhook_hmac,
+)
+from temporal_approval_gate.temporal_defs import TemporalApprovalDecisionSignal, TemporalPOInput
 from temporal_approval_gate.wal_repository import (
     ApprovalGateRequest,
     ApprovalWorkflowRecord,
@@ -46,6 +54,8 @@ class DurableApprovalGate:
         mcp_bridge: MCPToolCallerPort,
         audit_ledger: AuditLedgerPort,
         slack_hmac_key: str = "meridian_slack_hmac_key_v1",
+        teams_hmac_secret_b64: str = "bWVyaWRpYW5fdGVhbXNfaG1hY19zZWNyZXRfdjFfMzJi",  # noqa: S107
+        temporal_dispatcher: TemporalWorkflowDispatcherPort | None = None,
         quorum_2_threshold_usd: float = 250_000.0,
         webauthn_rp_id: str = "approvals.meridian.fin",
         webauthn_origin: str = "https://approvals.meridian.fin",
@@ -56,6 +66,8 @@ class DurableApprovalGate:
         self._mcp = mcp_bridge
         self._audit = audit_ledger
         self.slack_signing_secret = slack_hmac_key
+        self.teams_signing_secret_b64 = teams_hmac_secret_b64
+        self._temporal_dispatcher = temporal_dispatcher
         self._quorum_2_threshold = quorum_2_threshold_usd
         self._rp_id = webauthn_rp_id
         self._origin = webauthn_origin
@@ -167,6 +179,21 @@ class DurableApprovalGate:
             required_quorum=required_quorum,
         )
 
+        if self._temporal_dispatcher is not None:
+            self._temporal_dispatcher.dispatch_po_workflow(
+                workflow_id=wf_id,
+                po_input=TemporalPOInput(
+                    workflow_id=wf_id,
+                    tenant_id=claims.tenant_id,
+                    requester_sub=claims.sub,
+                    vendor_id=req.vendor_id,
+                    company_code=req.company_code,
+                    description=req.description,
+                    amount_usd=req.amount_usd,
+                    expected_vendor_state_etag=snapshot_etag,
+                ),
+            )
+
         self._audit.append(
             tenant_id=claims.tenant_id,
             event_type=AuditEventType.TEMPORAL_GATE_PAUSED,
@@ -187,6 +214,19 @@ class DurableApprovalGate:
     def get_workflow(self, workflow_id: str) -> ApprovalWorkflowRecord:
         return self._repo.get(workflow_id)
 
+    def process_teams_decision(self, decision: TeamsDecisionPayload) -> ApprovalWorkflowRecord:
+        """Process an HMAC-verified Microsoft Teams Adaptive Card interactive decision."""
+        return self.process_slack_decision(
+            SlackDecisionPayload(
+                workflow_id=decision.workflow_id,
+                action=decision.action,
+                approver_subject_token=decision.approver_subject_token,
+                approver_token_type=decision.approver_token_type,
+                comment=decision.comment,
+                webauthn_assertion=decision.webauthn_assertion,
+            )
+        )
+
     def process_slack_decision(self, decision: SlackDecisionPayload) -> ApprovalWorkflowRecord:
         wf = self._repo.get(decision.workflow_id)
         if wf.status != "AWAITING_APPROVAL":
@@ -204,6 +244,17 @@ class DurableApprovalGate:
         approver_claims = self._broker.verify_and_check_revocation(approver_exchange.access_token)
 
         if decision.action == "reject":
+            if self._temporal_dispatcher is not None:
+                self._temporal_dispatcher.signal_po_decision(
+                    workflow_id=wf.workflow_id,
+                    signal_payload=TemporalApprovalDecisionSignal(
+                        approved=False,
+                        approver_sub=approver_claims.sub,
+                        approver_subject_token=decision.approver_subject_token,
+                        approver_token_type=decision.approver_token_type,
+                        comment=decision.comment or "Rejected",
+                    ),
+                )
             self._repo.update_resolution(
                 wf.workflow_id,
                 status="REJECTED",
@@ -322,6 +373,17 @@ class DurableApprovalGate:
             )
             return self._repo.get(wf.workflow_id)
 
+        if self._temporal_dispatcher is not None:
+            self._temporal_dispatcher.signal_po_decision(
+                workflow_id=wf.workflow_id,
+                signal_payload=TemporalApprovalDecisionSignal(
+                    approved=True,
+                    approver_sub=approver_claims.sub,
+                    approver_subject_token=decision.approver_subject_token,
+                    approver_token_type=decision.approver_token_type,
+                    comment=decision.comment or "Approved",
+                ),
+            )
         po_num = str(structured.get("po_number", ""))
         self._repo.update_resolution(
             wf.workflow_id,
@@ -357,8 +419,13 @@ __all__ = [
     "DurableApprovalGate",
     "SlackDecisionPayload",
     "SlackWebhookVerificationError",
+    "TeamsDecisionPayload",
+    "TeamsWebhookVerificationError",
+    "TemporalWorkflowDispatcherPort",
     "WebAuthnStepUpAssertion",
     "create_approval_gate_app",
     "sign_slack_webhook_payload",
+    "sign_teams_webhook_hmac",
     "verify_slack_webhook_signature",
+    "verify_teams_webhook_hmac",
 ]

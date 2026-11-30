@@ -1,0 +1,20 @@
+version: 2
+
+sources:
+  - name: aegis_raw
+    tables:
+      - name: rag_chunks
+
+models:
+  - name: stg_cobol_ledger
+    columns:
+      - name: chunk_id
+        tests: [not_null, unique]
+      - name: tenant_id
+        tests: [not_null]
+  - name: fct_reconciled_chunks
+    columns:
+      - name: chunk_id
+        tests: [not_null, unique]
+      - name: clearance_required
+        tests: [not_null]

@@ -14,6 +14,11 @@ from temporal_approval_gate.slack_signature import (
     SlackWebhookVerificationError,
     verify_slack_webhook_signature,
 )
+from temporal_approval_gate.teams_and_temporal import (
+    TeamsDecisionPayload,
+    TeamsWebhookVerificationError,
+    verify_teams_webhook_hmac,
+)
 from temporal_approval_gate.wal_repository import ApprovalGateRequest, ApprovalWorkflowRecord
 
 if TYPE_CHECKING:
@@ -69,6 +74,31 @@ def create_approval_gate_app(gate: DurableApprovalGate) -> FastAPI:
             payload = SlackDecisionPayload.model_validate_json(raw_body)
             return gate.process_slack_decision(payload)
         except SlackWebhookVerificationError as exc:
+            return JSONResponse(status_code=401, content={"error": str(exc)})
+        except PermissionError as exc:
+            return JSONResponse(
+                status_code=403,
+                content={"error": "webauthn_stepup_failed", "error_description": str(exc)},
+            )
+
+    @app.post("/v1/webhooks/teams/interactive", response_model=ApprovalWorkflowRecord)
+    async def teams_interactive_webhook(
+        request: Request,
+        authorization: str | None = Header(default=None),
+    ) -> ApprovalWorkflowRecord | JSONResponse:
+        raw_body = await request.body()
+        if not authorization:
+            return JSONResponse(status_code=401, content={"error": "missing_teams_hmac_header"})
+        try:
+            payload = TeamsDecisionPayload.model_validate_json(raw_body)
+            verify_teams_webhook_hmac(
+                shared_secret_b64=gate.teams_signing_secret_b64,
+                authorization_header=authorization,
+                raw_body=raw_body,
+                timestamp_epoch=payload.timestamp_epoch,
+            )
+            return gate.process_teams_decision(payload)
+        except TeamsWebhookVerificationError as exc:
             return JSONResponse(status_code=401, content={"error": str(exc)})
         except PermissionError as exc:
             return JSONResponse(

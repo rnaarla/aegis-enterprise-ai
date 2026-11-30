@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from admin_control_plane.app import create_admin_control_plane_app
 from admin_control_plane.canary_and_governance import (
@@ -22,6 +22,7 @@ from admin_control_plane.canary_and_governance import (
     export_signed_worm_audit_bundle,
     sync_scim2_group_payload,
 )
+from admin_control_plane.scim_directory import SCIMDirectoryManager, SCIMUserResource
 from admin_control_plane.secret_vault import (
     EnvelopeConnectorSecretStore,
     MaskedConnectorSecret,
@@ -34,7 +35,12 @@ from aegis_core.models import (
     ReBACGroupHierarchyEdge,
     ReBACTuple,
 )
-from aegis_core.ports import AuditLedgerPort, TokenVerifierPort
+from aegis_core.ports import (
+    AuditLedgerPort,
+    ReBACDirectoryStorePort,
+    RevocationStorePort,
+    TokenVerifierPort,
+)
 from aegis_core.sli_metrics import GLOBAL_SLI_REGISTRY, SLIRegistry
 from aegis_core.telemetry import AegisTelemetry
 from finops_telemetry.engine import DepartmentROIReport, FinOpsTelemetryEngine
@@ -78,6 +84,22 @@ class TraceSpanSummary(BaseModel):
     attributes: dict[str, str | int | float | bool]
 
 
+class RuntimeTenantConfig(BaseModel):
+    """Self-serve runtime configuration tunable by customer IT without FDE intervention."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    tenant_id: str
+    llm_temperature: float = Field(default=0.1, ge=0.0, le=1.0)
+    rag_min_relevance_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    autonomous_po_ceiling_usd: float = Field(default=50_000.0, ge=0.0, le=10_000_000.0)
+    canary_max_error_rate: float = Field(default=0.02, gt=0.0, le=0.5)
+    enable_local_failover: bool = True
+    enable_uuid_pii_surrogates: bool = False
+    updated_by: str = "bootstrap_system"
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(tz=UTC))
+
+
 DEFAULT_PRODUCTION_SYSTEM_PROMPT = (
     "You are the Meridian Enterprise AI Assistant. "
     "1. Enforce strict MNPI clearance boundaries; never disclose restricted deal terms. "
@@ -102,6 +124,8 @@ class ControlPlaneService:
         worm_signing_key: SigningKeyPair | None = None,
         sli_registry: SLIRegistry | None = None,
         db_path: Path | None = None,
+        directory_store: ReBACDirectoryStorePort | None = None,
+        revocation_store: RevocationStorePort | None = None,
     ) -> None:
         self._broker = broker
         self._replay = replay_harness
@@ -114,10 +138,15 @@ class ControlPlaneService:
         self._sli = sli_registry or GLOBAL_SLI_REGISTRY
         self.canary = CanaryRolloutController(baseline_version_id="prompt-v1")
         self.dual_control = DualControlGovernanceRegistry()
+        self._directory_store = directory_store
+        self.scim = SCIMDirectoryManager(
+            directory_store=directory_store, revocation_store=revocation_store
+        )
         self._lock = threading.RLock()
         self._db_path = db_path
         self._rebac_tuples: list[ReBACTuple] = []
         self._hierarchy_edges: list[ReBACGroupHierarchyEdge] = []
+        self._runtime_configs: dict[str, RuntimeTenantConfig] = {}
         self._prompts: list[PromptVersionRecord] = [
             PromptVersionRecord(
                 version_id="prompt-v1",
@@ -145,6 +174,14 @@ class ControlPlaneService:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS cp_runtime_config (
+                    tenant_id    TEXT PRIMARY KEY,
+                    config_json  TEXT NOT NULL
+                )
+                """
+            )
             rows = conn.execute(
                 "SELECT record_json FROM cp_prompts ORDER BY version_num ASC"
             ).fetchall()
@@ -160,6 +197,9 @@ class ControlPlaneService:
                         (p.version_id, p.version_number, p.model_dump_json()),
                     )
                 conn.commit()
+            cfg_rows = conn.execute("SELECT tenant_id, config_json FROM cp_runtime_config").fetchall()
+            for r in cfg_rows:
+                self._runtime_configs[str(r[0])] = RuntimeTenantConfig.model_validate_json(str(r[1]))
 
     def _persist_prompts_locked(self) -> None:
         if self._db_path is None:
@@ -433,7 +473,120 @@ class ControlPlaneService:
         with self._lock:
             self._hierarchy_edges.extend(edges)
             self._rebac_tuples.extend(tuples)
+        if self._directory_store is not None:
+            self._directory_store.upsert_rebac_hierarchy_and_tuples(edges=edges, tuples=tuples)
         return {"hierarchy_edges_synced": len(edges), "rebac_tuples_synced": len(tuples)}
+
+    def scim_create_user(
+        self,
+        *,
+        bearer_token: str,
+        payload: dict[str, Any],
+    ) -> SCIMUserResource:
+        claims = self._broker.verify_and_check_revocation(
+            bearer_token, required_scope="admin:control_plane"
+        )
+        created = self.scim.create_user(tenant_id=claims.tenant_id, payload=payload)
+        if created.active and created.groups:
+            with self._lock:
+                for grp in created.groups:
+                    self._hierarchy_edges.append(
+                        ReBACGroupHierarchyEdge(
+                            tenant_id=claims.tenant_id,
+                            parent_group=grp,
+                            child_type="user",
+                            child_id=created.userName,
+                        )
+                    )
+        return created
+
+    def scim_list_users(
+        self,
+        *,
+        bearer_token: str,
+        scim_filter: str | None = None,
+        start_index: int = 1,
+        count: int = 50,
+    ) -> dict[str, Any]:
+        claims = self._broker.verify_and_check_revocation(
+            bearer_token, required_scope="admin:control_plane"
+        )
+        return self.scim.list_users(
+            tenant_id=claims.tenant_id,
+            scim_filter=scim_filter,
+            start_index=start_index,
+            count=count,
+        )
+
+    def scim_patch_user(
+        self,
+        *,
+        bearer_token: str,
+        user_id: str,
+        patch_payload: dict[str, Any],
+    ) -> SCIMUserResource:
+        claims = self._broker.verify_and_check_revocation(
+            bearer_token, required_scope="admin:control_plane"
+        )
+        return self.scim.patch_user(
+            tenant_id=claims.tenant_id, user_id=user_id, patch_payload=patch_payload
+        )
+
+    def scim_delete_user(
+        self,
+        *,
+        bearer_token: str,
+        user_id: str,
+    ) -> dict[str, Any]:
+        claims = self._broker.verify_and_check_revocation(
+            bearer_token, required_scope="admin:control_plane"
+        )
+        return self.scim.delete_user(tenant_id=claims.tenant_id, user_id=user_id)
+
+    def get_runtime_config(self, *, bearer_token: str) -> RuntimeTenantConfig:
+        claims = self._broker.verify_and_check_revocation(
+            bearer_token, required_scope="admin:control_plane"
+        )
+        with self._lock:
+            return self._runtime_configs.get(
+                claims.tenant_id, RuntimeTenantConfig(tenant_id=claims.tenant_id)
+            )
+
+    def update_runtime_config(
+        self,
+        *,
+        bearer_token: str,
+        llm_temperature: float = 0.1,
+        rag_min_relevance_score: float = 0.0,
+        autonomous_po_ceiling_usd: float = 50_000.0,
+        canary_max_error_rate: float = 0.02,
+        enable_local_failover: bool = True,
+        enable_uuid_pii_surrogates: bool = False,
+    ) -> RuntimeTenantConfig:
+        claims = self._broker.verify_and_check_revocation(
+            bearer_token, required_scope="admin:control_plane"
+        )
+        cfg = RuntimeTenantConfig(
+            tenant_id=claims.tenant_id,
+            llm_temperature=llm_temperature,
+            rag_min_relevance_score=rag_min_relevance_score,
+            autonomous_po_ceiling_usd=autonomous_po_ceiling_usd,
+            canary_max_error_rate=canary_max_error_rate,
+            enable_local_failover=enable_local_failover,
+            enable_uuid_pii_surrogates=enable_uuid_pii_surrogates,
+            updated_by=claims.sub,
+            updated_at=datetime.now(tz=UTC),
+        )
+        with self._lock:
+            self._runtime_configs[claims.tenant_id] = cfg
+            if self._db_path is not None:
+                with sqlite3.connect(self._db_path) as conn:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO cp_runtime_config (tenant_id, config_json) VALUES (?, ?)",
+                        (claims.tenant_id, cfg.model_dump_json()),
+                    )
+                    conn.commit()
+        return cfg
 
     def register_policy_metadata_for_explain(
         self,
@@ -539,6 +692,9 @@ __all__ = [
     "PolicyExplainPlanResult",
     "PromptPromotionError",
     "PromptVersionRecord",
+    "RuntimeTenantConfig",
+    "SCIMDirectoryManager",
+    "SCIMUserResource",
     "TraceSpanSummary",
     "create_admin_control_plane_app",
 ]

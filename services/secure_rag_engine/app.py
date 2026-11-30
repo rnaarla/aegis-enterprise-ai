@@ -6,7 +6,11 @@ from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from aegis_core.http_middleware import install_aegis_http_layer, require_bearer_token
+from aegis_core.http_middleware import (
+    BoundRequestCredentials,
+    install_aegis_http_layer,
+    require_bound_credentials,
+)
 from aegis_core.models import RetrievalQuery, RetrievalResponse, ScoredChunk
 from secure_rag_engine.engine import RetrievalAuthorizationError, SecureRAGEngine
 from secure_rag_engine.reranker_grounding import CitationVerificationResult
@@ -31,10 +35,17 @@ def create_rag_app(engine: SecureRAGEngine) -> FastAPI:
     @app.post("/v1/retrieve", response_model=RetrievalResponse)
     def retrieve(
         req: RetrievalQuery,
-        token: str = Depends(require_bearer_token),
+        creds: BoundRequestCredentials = Depends(require_bound_credentials),
     ) -> RetrievalResponse | JSONResponse:
         try:
-            return engine.retrieve(bearer_token=token, request=req)
+            return engine.retrieve(
+                bearer_token=creds.token,
+                request=req,
+                dpop_proof_jwt=creds.dpop_proof,
+                expected_htm=creds.htm,
+                expected_htu=creds.htu,
+                presented_mtls_x5t_s256=creds.mtls_x5t_s256,
+            )
         except RetrievalAuthorizationError as exc:
             return JSONResponse(
                 status_code=exc.status_code,

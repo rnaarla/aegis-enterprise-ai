@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -30,9 +31,16 @@ from mcp_erp_bridge.wsdl_compiler import (
 
 PO_EXECUTIVE_GATE_USD = 50_000.0
 
+_TOOL_REQUIRED_SCOPES: dict[str, tuple[str, ...]] = {
+    "sap_get_vendor_status": ("erp:vendor:read", "rag:read"),
+    "sap_simulate_purchase_order": ("erp:po:simulate", "erp:po:create"),
+    "sap_create_purchase_order": ("erp:po:create",),
+    "sap_cancel_purchase_order": ("erp:po:cancel", "erp:po:create"),
+}
+
 
 class MCPERPBridgeServer:
-    """Standards-compliant JSON-RPC 2.0 MCP Server bridging AI agents to SAP BAPI SOAP."""
+    """Standards-compliant JSON-RPC 2.0 MCP Server bridging AI agents to SAP/Oracle/REST/RPA."""
 
     def __init__(
         self,
@@ -73,6 +81,11 @@ class MCPERPBridgeServer:
             else None
         )
         self._saga = MultiERPSagaCoordinator()
+        self._extra_tools: list[dict[str, Any]] = []
+        self._extra_tool_scopes: dict[str, tuple[str, ...]] = {}
+        self._extra_handlers: dict[
+            str, Callable[[DelegatedTokenClaims, str, dict[str, Any]], dict[str, Any]]
+        ] = {}
 
     @property
     def aimd_limiter(self) -> AIMDConcurrencyLimiter:
@@ -82,11 +95,29 @@ class MCPERPBridgeServer:
         """Auto-compile customer WSDL XML operations into MCP tool JSON Schemas."""
         return compile_wsdl_to_mcp_tools(wsdl_xml, namespace_prefix="sap")
 
+    def register_compiled_tools(
+        self,
+        tools: list[dict[str, Any]],
+        *,
+        handler: Callable[[DelegatedTokenClaims, str, dict[str, Any]], dict[str, Any]],
+        required_scopes: tuple[str, ...] = ("erp:po:create",),
+    ) -> None:
+        """Register OpenAPI REST, Oracle ERP, or Governed Browser tools with per-tool scopes."""
+        for tool_def in tools:
+            name = str(tool_def["name"])
+            self._extra_tools.append(tool_def)
+            self._extra_tool_scopes[name] = required_scopes
+            self._extra_handlers[name] = handler
+
     def handle_jsonrpc(
         self,
         rpc: JSONRPCRequest,
         *,
         bearer_token: str | None,
+        dpop_proof_jwt: str | None = None,
+        expected_htm: str | None = None,
+        expected_htu: str | None = None,
+        presented_mtls_x5t_s256: str | None = None,
     ) -> dict[str, Any]:
         if rpc.jsonrpc != "2.0":
             return self._rpc_error(rpc.id, -32600, "Invalid JSON-RPC version; expected '2.0'")
@@ -98,12 +129,25 @@ class MCPERPBridgeServer:
                 "result": {
                     "protocolVersion": "2025-06-18",
                     "serverInfo": {"name": "aegis-sap-erp-mcp", "version": "0.3.0"},
-                    "capabilities": {"tools": {"listChanged": False}},
+                    "capabilities": {
+                        "tools": {"listChanged": False},
+                        "resources": {"subscribe": False, "listChanged": False},
+                    },
                 },
             }
 
+        if rpc.method == "ping":
+            return {"jsonrpc": "2.0", "id": rpc.id, "result": {"status": "pong"}}
+
+        if rpc.method == "notifications/initialized":
+            return {"jsonrpc": "2.0", "id": rpc.id, "result": {"acknowledged": True}}
+
+        if rpc.method == "resources/list":
+            return {"jsonrpc": "2.0", "id": rpc.id, "result": {"resources": []}}
+
         if rpc.method == "tools/list":
-            return {"jsonrpc": "2.0", "id": rpc.id, "result": {"tools": self._tool_definitions()}}
+            all_tools = self._tool_definitions() + list(self._extra_tools)
+            return {"jsonrpc": "2.0", "id": rpc.id, "result": {"tools": all_tools}}
 
         if rpc.method == "tools/call":
             if not bearer_token:
@@ -112,7 +156,16 @@ class MCPERPBridgeServer:
             tool_name = str(params.get("name", ""))
             raw_args = params.get("arguments", {})
             arguments = raw_args if isinstance(raw_args, dict) else {}
-            return self._dispatch_tool_call(rpc.id, tool_name, arguments, bearer_token)
+            return self._dispatch_tool_call(
+                rpc.id,
+                tool_name,
+                arguments,
+                bearer_token,
+                dpop_proof_jwt=dpop_proof_jwt,
+                expected_htm=expected_htm,
+                expected_htu=expected_htu,
+                presented_mtls_x5t_s256=presented_mtls_x5t_s256,
+            )
 
         return self._rpc_error(rpc.id, -32601, f"Unsupported MCP method: {rpc.method!r}")
 
@@ -122,12 +175,30 @@ class MCPERPBridgeServer:
         tool_name: str,
         args: dict[str, Any],
         bearer_token: str,
+        *,
+        dpop_proof_jwt: str | None = None,
+        expected_htm: str | None = None,
+        expected_htu: str | None = None,
+        presented_mtls_x5t_s256: str | None = None,
     ) -> dict[str, Any]:
-        required_scope = "rag:read" if tool_name == "sap_get_vendor_status" else "erp:po:create"
+        allowed_scopes = _TOOL_REQUIRED_SCOPES.get(tool_name) or self._extra_tool_scopes.get(
+            tool_name
+        )
         try:
             claims = self._broker.verify_and_check_revocation(
-                bearer_token, required_scope=required_scope
+                bearer_token,
+                required_scope=None,
+                dpop_proof_jwt=dpop_proof_jwt,
+                expected_htm=expected_htm,
+                expected_htu=expected_htu,
+                presented_mtls_x5t_s256=presented_mtls_x5t_s256,
             )
+            if allowed_scopes is not None and not any(s in claims.scopes for s in allowed_scopes):
+                raise DelegationPolicyError(
+                    "insufficient_scope",
+                    f"Tool {tool_name!r} requires one of {allowed_scopes}; token has {claims.scopes}",
+                    status_code=403,
+                )
         except (TokenVerificationError, DelegationPolicyError) as exc:
             return self._rpc_error(rpc_id, -32003, f"Token authorization rejected: {exc}")
 
@@ -154,6 +225,13 @@ class MCPERPBridgeServer:
                     return self._call_po_create(rpc_id, claims, args, dry_run=False)
                 if tool_name == "sap_cancel_purchase_order":
                     return self._call_po_cancel(rpc_id, claims, args)
+                if tool_name in self._extra_handlers:
+                    out = self._extra_handlers[tool_name](claims, tool_name, args)
+                    return self._mcp_tool_result(
+                        rpc_id,
+                        is_error=bool(out.get("is_error", False)),
+                        payload=out,
+                    )
                 return self._rpc_error(rpc_id, -32602, f"Unknown ERP tool: {tool_name!r}")
         except BackpressureShedError as exc:
             self._sli.inc_counter("aegis_mcp_aimd_shed_total", 1.0)

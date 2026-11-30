@@ -256,6 +256,7 @@ class ScoredChunk(BaseModel):
     lexical_score: float
     rrf_score: float
     rerank_score: float | None = None
+    department_owner: str = "GENERAL"
 
 
 class SecurityReceipt(BaseModel):
@@ -282,6 +283,9 @@ class RetrievalQuery(BaseModel):
     query: str = Field(min_length=2, max_length=2000)
     top_k: int = Field(default=5, ge=1, le=25)
     enable_reranker: bool = True
+    department_filter: str | None = Field(default=None, max_length=64)
+    source_systems: list[str] | None = None
+    min_relevance_score: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
 class RetrievalResponse(BaseModel):
@@ -292,6 +296,8 @@ class RetrievalResponse(BaseModel):
     query: str
     results: list[ScoredChunk]
     security_receipt: SecurityReceipt
+    abstained: bool = False
+    abstention_reason: str | None = None
 
 
 class AuditRecord(BaseModel):

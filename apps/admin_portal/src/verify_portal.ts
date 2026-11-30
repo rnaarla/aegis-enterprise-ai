@@ -157,6 +157,38 @@ async function runTypeScriptPortalSuite(): Promise<void> {
         );
       }
 
+      if (url.endsWith("/v1/admin/config")) {
+        return new Response(
+          JSON.stringify({
+            tenant_id: "meridian-fin",
+            llm_temperature: 0.15,
+            rag_min_relevance_score: 0.25,
+            autonomous_po_ceiling_usd: 25000,
+            canary_max_error_rate: 0.02,
+            enable_local_failover: true,
+            enable_uuid_pii_surrogates: true,
+            updated_by: "david.kim",
+            updated_at: "2026-11-30T00:00:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      if (url.endsWith("/scim/v2/Users") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            id: "scim-u-001",
+            userName: "nina.patel",
+            displayName: "nina.patel",
+            active: true,
+            department: "FINANCE",
+            groups: ["treasury_ops"],
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
       return new Response(JSON.stringify(sampleSpans), {
         status: 200,
         headers: { "Content-Type": "application/json" },
@@ -184,6 +216,19 @@ async function runTypeScriptPortalSuite(): Promise<void> {
 
     const secret = await client.rotateConnectorSecret("sap-prd", "raw-secret-9921");
     assert(secret.masked_preview === "••••••••9921", "Connector secret masked");
+
+    const cfg = await client.updateRuntimeConfig({
+      llm_temperature: 0.15,
+      rag_min_relevance_score: 0.25,
+      autonomous_po_ceiling_usd: 25000,
+      canary_max_error_rate: 0.02,
+      enable_local_failover: true,
+      enable_uuid_pii_surrogates: true,
+    });
+    assert(cfg.autonomous_po_ceiling_usd === 25000 && cfg.enable_uuid_pii_surrogates, "Self-serve runtime config updated");
+
+    const scimUser = await client.createScimUser("nina.patel", ["treasury_ops"]);
+    assert(scimUser.userName === "nina.patel" && scimUser.active, "SCIM /Users provisioned");
 
     const spans = await client.fetchTraceSpans();
     assert(spans.length === 2, "Fetched OTel spans");

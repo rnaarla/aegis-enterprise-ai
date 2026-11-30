@@ -11,6 +11,9 @@ import type {
   PolicyExplainInput,
   PolicyExplainPlanView,
   PromptVersionView,
+  RuntimeTenantConfigUpdateInput,
+  RuntimeTenantConfigView,
+  SCIMUserView,
   TraceWaterfallNode,
   WormAuditBundleView,
 } from "./types.ts";
@@ -92,6 +95,36 @@ export class AegisAdminPortalClient {
   public async fetchTraceSpans(): Promise<readonly OTelSpanRaw[]> {
     return this.requestJson<readonly OTelSpanRaw[]>("/v1/admin/traces", {
       method: "GET",
+    });
+  }
+
+  public async getRuntimeConfig(): Promise<RuntimeTenantConfigView> {
+    return this.requestJson<RuntimeTenantConfigView>("/v1/admin/config", {
+      method: "GET",
+    });
+  }
+
+  public async updateRuntimeConfig(
+    input: RuntimeTenantConfigUpdateInput,
+  ): Promise<RuntimeTenantConfigView> {
+    return this.requestJson<RuntimeTenantConfigView>("/v1/admin/config", {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+  }
+
+  public async createScimUser(
+    userName: string,
+    groups: readonly string[],
+  ): Promise<SCIMUserView> {
+    return this.requestJson<SCIMUserView>("/scim/v2/Users", {
+      method: "POST",
+      body: JSON.stringify({
+        schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
+        userName,
+        groups,
+        active: true,
+      }),
     });
   }
 

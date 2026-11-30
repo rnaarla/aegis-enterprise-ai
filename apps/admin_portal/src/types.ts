@@ -118,3 +118,34 @@ export interface DepartmentROICard {
   readonly net_roi_usd: number;
   readonly roi_multiple: number;
 }
+
+export interface RuntimeTenantConfigView {
+  readonly tenant_id: string;
+  readonly llm_temperature: number;
+  readonly rag_min_relevance_score: number;
+  readonly autonomous_po_ceiling_usd: number;
+  readonly canary_max_error_rate: number;
+  readonly enable_local_failover: boolean;
+  readonly enable_uuid_pii_surrogates: boolean;
+  readonly updated_by: string;
+  readonly updated_at: string;
+}
+
+export interface RuntimeTenantConfigUpdateInput {
+  readonly llm_temperature: number;
+  readonly rag_min_relevance_score: number;
+  readonly autonomous_po_ceiling_usd: number;
+  readonly canary_max_error_rate: number;
+  readonly enable_local_failover: boolean;
+  readonly enable_uuid_pii_surrogates: boolean;
+}
+
+export interface SCIMUserView {
+  readonly schemas: readonly string[];
+  readonly id: string;
+  readonly userName: string;
+  readonly displayName: string;
+  readonly active: boolean;
+  readonly department: string;
+  readonly groups: readonly string[];
+}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from decimal import Decimal
 
 from aegis_core.models import (
     AuditEventType,
@@ -18,6 +19,15 @@ from legacy_ingestor.cobol_advanced import (
     parse_iso20022_pacs008_wire,
 )
 from legacy_ingestor.cobol_ebcdic import ACCTLDGR_COPYBOOK, parse_ebcdic_copybook_stream
+from legacy_ingestor.csv_reconcile_db2 import (
+    CSVNormalizationResult,
+    DB2CDCSyncCheckpoint,
+    ETLReconciliationVerifier,
+    MainframeDB2CursorPort,
+    ReconciliationReport,
+    WatermarkCDCExtractor,
+    normalize_messy_csv_bytes,
+)
 from legacy_ingestor.merkle_sync import MerkleDeltaResult, MerkleSyncTracker
 from legacy_ingestor.pdf_layout_ocr import extract_layout_aware_pdf_chunks
 
@@ -325,3 +335,132 @@ class LegacyIngestionPipeline:
             },
         )
         return chunks
+
+    def ingest_messy_csv_with_reconciliation(
+        self,
+        *,
+        tenant_id: str,
+        document_id: str,
+        source_uri: str,
+        raw_csv_bytes: bytes,
+        classification: DocumentClassification,
+        department_owner: str,
+        viewer_groups: list[str],
+        monetary_column: str,
+        expected_source_control_total_usd: Decimal,
+        required_columns: tuple[str, ...] = (),
+    ) -> tuple[list[DocumentChunk], CSVNormalizationResult, ReconciliationReport]:
+        """Normalize messy CSV, quarantine corrupt rows, sync Merkle deltas & verify control totals."""
+        norm = normalize_messy_csv_bytes(
+            raw_csv_bytes,
+            monetary_column=monetary_column,
+            required_columns=required_columns,
+        )
+        chunks: list[DocumentChunk] = []
+        for idx, row in enumerate(norm.clean_rows, start=1):
+            row_kv = " | ".join(f"{k}={v}" for k, v in row.items())
+            stable_id = hashlib.sha256(
+                f"{tenant_id}|{document_id}|csv|{idx}|{row_kv}".encode()
+            ).hexdigest()[:16]
+            chunks.append(
+                DocumentChunk(
+                    chunk_id=f"chk-csv-{stable_id}",
+                    document_id=document_id,
+                    tenant_id=tenant_id,
+                    title=f"Normalized ERP CSV Row {idx}",
+                    source_uri=source_uri,
+                    source_system="sap_procurement",
+                    page_or_record_ref=f"csv_row={idx},enc={norm.encoding_used}",
+                    classification=classification,
+                    clearance_required=classification.to_clearance(),
+                    content=f"NORMALIZED CSV [{document_id}]: {row_kv}",
+                    department_owner=department_owner,
+                )
+            )
+        tuples = [
+            ReBACTuple(
+                tenant_id=tenant_id,
+                object_id=document_id,
+                relation="viewer",
+                subject_type="group",
+                subject_id=grp,
+            )
+            for grp in viewer_groups
+        ]
+        changed, delta = self._ingest_with_merkle_delta(
+            tenant_id=tenant_id,
+            document_id=document_id,
+            candidate_chunks=chunks,
+            tuples=tuples,
+        )
+        reconciler = ETLReconciliationVerifier(sli_registry=self._sli)
+        report = reconciler.verify_batch(
+            batch_id=document_id,
+            source_record_count=len(norm.clean_rows) + len(norm.quarantined_rows),
+            ingested_count=len(changed),
+            merkle_skipped_count=delta.unchanged_count,
+            quarantined_count=len(norm.quarantined_rows),
+            source_control_total_usd=expected_source_control_total_usd,
+            target_control_total_usd=norm.clean_monetary_total_usd,
+            quarantined_total_usd=norm.quarantined_monetary_total_usd,
+        )
+        return chunks, norm, report
+
+    def ingest_db2_cdc_watermark(
+        self,
+        *,
+        tenant_id: str,
+        document_id: str,
+        table_name: str,
+        cursor_port: MainframeDB2CursorPort,
+        classification: DocumentClassification,
+        department_owner: str,
+        viewer_groups: list[str],
+        start_lrsn: str = "000000000000",
+        start_pk: str = "",
+        batch_size: int = 250,
+    ) -> tuple[list[DocumentChunk], DB2CDCSyncCheckpoint]:
+        """Stream incremental mainframe DB2 CDC rows by `(updated_lrsn, pk)` into RLS chunks."""
+        extractor = WatermarkCDCExtractor(cursor_port, batch_size=batch_size)
+        rows, checkpoint = extractor.extract_since_watermark(
+            table_name=table_name, start_lrsn=start_lrsn, start_pk=start_pk
+        )
+        chunks: list[DocumentChunk] = []
+        for row in rows:
+            pk = str(row["pk"])
+            lrsn = str(row["updated_lrsn"])
+            body = " | ".join(f"{k}={v}" for k, v in sorted(row.items()))
+            stable_id = hashlib.sha256(f"{tenant_id}|{table_name}|{pk}".encode()).hexdigest()[:16]
+            chunks.append(
+                DocumentChunk(
+                    chunk_id=f"chk-db2-{stable_id}",
+                    document_id=document_id,
+                    tenant_id=tenant_id,
+                    title=f"DB2 {table_name} Record {pk}",
+                    source_uri=f"db2://{table_name}/{pk}",
+                    source_system="cobol_core_banking",
+                    page_or_record_ref=f"pk={pk},lrsn={lrsn}",
+                    classification=classification,
+                    clearance_required=classification.to_clearance(),
+                    content=f"DB2 CDC [{table_name}]: {body}",
+                    department_owner=department_owner,
+                )
+            )
+        tuples = [
+            ReBACTuple(
+                tenant_id=tenant_id,
+                object_id=document_id,
+                relation="viewer",
+                subject_type="group",
+                subject_id=grp,
+            )
+            for grp in viewer_groups
+        ]
+        if chunks:
+            self._ingest_with_merkle_delta(
+                tenant_id=tenant_id,
+                document_id=document_id,
+                candidate_chunks=chunks,
+                tuples=tuples,
+            )
+        return chunks, checkpoint

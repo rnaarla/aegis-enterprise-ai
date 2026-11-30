@@ -1,0 +1,36 @@
+{{- if .Values.zeroTrustMesh.enabled }}
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: {{ .Release.Name }}-strict-mtls
+  labels:
+    app.kubernetes.io/name: aegis
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: aegis-platform
+  mtls:
+    mode: {{ if .Values.zeroTrustMesh.strictMtls }}STRICT{{ else }}PERMISSIVE{{ end }}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ .Release.Name }}-spiffe-l7-mesh
+  labels:
+    app.kubernetes.io/name: aegis
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: aegis-platform
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "{{ .Values.zeroTrustMesh.trustDomain }}/ns/{{ .Release.Namespace }}/sa/*"
+      to:
+        - operation:
+            methods: ["GET", "POST", "PUT", "PATCH", "DELETE"]
+{{- end }}

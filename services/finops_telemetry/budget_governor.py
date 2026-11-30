@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import math
+import sqlite3
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 BudgetDecisionType = Literal[
@@ -24,25 +26,53 @@ class BudgetAdmissionResult:
 
 
 class AtomicBudgetGovernor:
-    """Thread-safe atomic pre-flight spend reservation with 80% soft step-down & 100% hard cap."""
+    """Atomic pre-flight spend reservation (80% soft step-down, 100% hard cap, optional WAL DB)."""
 
     def __init__(
         self,
         *,
         soft_stepdown_ratio: float = 0.80,
         fallback_local_model: str = "qwen2.5-8b-awq-local",
+        db_path: Path | None = None,
     ) -> None:
         self._soft = soft_stepdown_ratio
         self._fallback = fallback_local_model
         self._lock = threading.Lock()
+        self._db_path = db_path
         self._caps: dict[tuple[str, str], float] = {}
         self._spent: dict[tuple[str, str], float] = {}
+        if self._db_path is not None:
+            with sqlite3.connect(self._db_path, timeout=10.0) as conn:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS finops_budgets (
+                        tenant_id    TEXT NOT NULL,
+                        cost_center  TEXT NOT NULL,
+                        cap_usd      REAL NOT NULL,
+                        spent_usd    REAL NOT NULL DEFAULT 0.0,
+                        PRIMARY KEY (tenant_id, cost_center)
+                    )
+                    """
+                )
+                conn.commit()
 
     def set_monthly_budget(self, tenant_id: str, cost_center: str, cap_usd: float) -> None:
         if cap_usd <= 0:
             raise ValueError("cap_usd must be > 0")
         with self._lock:
             self._caps[(tenant_id, cost_center)] = cap_usd
+            if self._db_path is not None:
+                with sqlite3.connect(self._db_path, timeout=10.0) as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO finops_budgets (tenant_id, cost_center, cap_usd, spent_usd)
+                        VALUES (?, ?, ?, 0.0)
+                        ON CONFLICT (tenant_id, cost_center) DO UPDATE SET cap_usd = excluded.cap_usd
+                        """,
+                        (tenant_id, cost_center, cap_usd),
+                    )
+                    conn.commit()
 
     def evaluate_and_reserve(
         self,
@@ -53,6 +83,14 @@ class AtomicBudgetGovernor:
         estimated_cost_usd: float,
         is_critical_override: bool = False,
     ) -> BudgetAdmissionResult:
+        if self._db_path is not None:
+            return self._evaluate_and_reserve_wal(
+                tenant_id=tenant_id,
+                cost_center=cost_center,
+                requested_model_id=requested_model_id,
+                estimated_cost_usd=estimated_cost_usd,
+                is_critical_override=is_critical_override,
+            )
         key = (tenant_id, cost_center)
         with self._lock:
             cap = self._caps.get(key)
@@ -64,43 +102,118 @@ class AtomicBudgetGovernor:
                     remaining_budget_usd=float("inf"),
                 )
             curr = self._spent.get(key, 0.0)
-            projected_ratio = (curr + estimated_cost_usd) / cap
+            res, new_spent = self._decide(
+                cap=cap,
+                curr=curr,
+                requested_model_id=requested_model_id,
+                estimated_cost_usd=estimated_cost_usd,
+                is_critical_override=is_critical_override,
+            )
+            self._spent[key] = new_spent
+            return res
 
-            if projected_ratio > 1.0 and not is_critical_override:
-                return BudgetAdmissionResult(
+    def _decide(
+        self,
+        *,
+        cap: float,
+        curr: float,
+        requested_model_id: str,
+        estimated_cost_usd: float,
+        is_critical_override: bool,
+    ) -> tuple[BudgetAdmissionResult, float]:
+        projected_ratio = (curr + estimated_cost_usd) / cap
+        if projected_ratio > 1.0 and not is_critical_override:
+            return (
+                BudgetAdmissionResult(
                     decision="HARD_STOP_BUDGET_EXCEEDED",
                     effective_model_id=self._fallback,
                     utilization_ratio=round(curr / cap, 4),
                     remaining_budget_usd=round(max(0.0, cap - curr), 4),
                     runbook_ref="https://runbooks.aegis.internal/finops#budget-hard-cap",
-                )
-
-            if projected_ratio >= self._soft and requested_model_id != self._fallback:
-                stepped_cost = max(0.25, estimated_cost_usd * 0.25)
-                if (curr + stepped_cost) > cap and not is_critical_override:
-                    return BudgetAdmissionResult(
+                ),
+                curr,
+            )
+        if projected_ratio >= self._soft and requested_model_id != self._fallback:
+            stepped_cost = max(0.25, estimated_cost_usd * 0.25)
+            if (curr + stepped_cost) > cap and not is_critical_override:
+                return (
+                    BudgetAdmissionResult(
                         decision="HARD_STOP_BUDGET_EXCEEDED",
                         effective_model_id=self._fallback,
                         utilization_ratio=round(curr / cap, 4),
                         remaining_budget_usd=round(max(0.0, cap - curr), 4),
                         runbook_ref="https://runbooks.aegis.internal/finops#budget-hard-cap",
-                    )
-                self._spent[key] = curr + stepped_cost
-                return BudgetAdmissionResult(
+                    ),
+                    curr,
+                )
+            new_spent = curr + stepped_cost
+            return (
+                BudgetAdmissionResult(
                     decision="STEP_DOWN_LOCAL_MODEL",
                     effective_model_id=self._fallback,
-                    utilization_ratio=round(self._spent[key] / cap, 4),
-                    remaining_budget_usd=round(max(0.0, cap - self._spent[key]), 4),
+                    utilization_ratio=round(new_spent / cap, 4),
+                    remaining_budget_usd=round(max(0.0, cap - new_spent), 4),
                     runbook_ref="https://runbooks.aegis.internal/finops#soft-cap-model-stepdown",
-                )
-
-            self._spent[key] = curr + estimated_cost_usd
-            return BudgetAdmissionResult(
+                ),
+                new_spent,
+            )
+        new_spent = curr + estimated_cost_usd
+        return (
+            BudgetAdmissionResult(
                 decision="ALLOW_REQUESTED_MODEL",
                 effective_model_id=requested_model_id,
-                utilization_ratio=round(self._spent[key] / cap, 4),
-                remaining_budget_usd=round(max(0.0, cap - self._spent[key]), 4),
-            )
+                utilization_ratio=round(new_spent / cap, 4),
+                remaining_budget_usd=round(max(0.0, cap - new_spent), 4),
+            ),
+            new_spent,
+        )
+
+    def _evaluate_and_reserve_wal(
+        self,
+        *,
+        tenant_id: str,
+        cost_center: str,
+        requested_model_id: str,
+        estimated_cost_usd: float,
+        is_critical_override: bool,
+    ) -> BudgetAdmissionResult:
+        assert self._db_path is not None
+        with self._lock:
+            conn = sqlite3.connect(self._db_path, timeout=10.0, isolation_level=None)
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT cap_usd, spent_usd FROM finops_budgets WHERE tenant_id = ? AND cost_center = ?",
+                    (tenant_id, cost_center),
+                ).fetchone()
+                if row is None:
+                    conn.execute("COMMIT")
+                    return BudgetAdmissionResult(
+                        decision="ALLOW_REQUESTED_MODEL",
+                        effective_model_id=requested_model_id,
+                        utilization_ratio=0.0,
+                        remaining_budget_usd=float("inf"),
+                    )
+                cap, curr = float(row[0]), float(row[1])
+                res, new_spent = self._decide(
+                    cap=cap,
+                    curr=curr,
+                    requested_model_id=requested_model_id,
+                    estimated_cost_usd=estimated_cost_usd,
+                    is_critical_override=is_critical_override,
+                )
+                if new_spent != curr:
+                    conn.execute(
+                        "UPDATE finops_budgets SET spent_usd = ? WHERE tenant_id = ? AND cost_center = ?",
+                        (new_spent, tenant_id, cost_center),
+                    )
+                conn.execute("COMMIT")
+                return res
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+            finally:
+                conn.close()
 
 
 def compute_onprem_gpu_amortized_cost_usd(

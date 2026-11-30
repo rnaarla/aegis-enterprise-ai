@@ -1,4 +1,4 @@
-.PHONY: help typecheck typecheck-py typecheck-ts lint test test-unit test-integration test-system test-load test-ts benchmark verify-design-partner demo-ciso demo-all-12 helm-lint tf-validate verify-all
+.PHONY: help typecheck typecheck-py typecheck-ts lint test test-unit test-integration test-system test-load test-ts benchmark verify-design-partner gameday-chaos demo-ciso demo-all-12 helm-lint tf-validate verify-all
 
 PYTHON ?= .venv/bin/python
 MYPY ?= .venv/bin/mypy
@@ -52,6 +52,9 @@ benchmark:
 verify-design-partner:
 	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m scripts.verify_design_partner_vpc
 
+gameday-chaos:
+	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m scripts.run_vpc_chaos_gameday
+
 test-unit:
 	PYTHONPATH=$(PYTHONPATH) $(PYTEST) -v -m unit tests
 
@@ -76,4 +79,4 @@ demo-ciso:
 demo-all-12:
 	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m enterprise_twin.demo_runner.run_full_12_module_pov
 
-verify-all: typecheck lint helm-lint tf-validate verify-design-partner test
+verify-all: typecheck lint helm-lint tf-validate verify-design-partner gameday-chaos test

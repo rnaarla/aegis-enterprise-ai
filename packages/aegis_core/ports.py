@@ -16,6 +16,7 @@ from aegis_core.models import (
     DocumentChunk,
     HumanPrincipal,
     JSONRPCRequest,
+    ReBACGroupHierarchyEdge,
     ReBACTuple,
     ScoredChunk,
     TokenExchangeRequest,
@@ -214,4 +215,20 @@ class RetrievalStorePort(Protocol):
         query: str,
         top_k: int,
     ) -> tuple[list[ScoredChunk], str, bool]:
+        ...
+
+
+@runtime_checkable
+class ReBACDirectoryStorePort(Protocol):
+    """Port for SCIM 2.0 write-through into PostgreSQL ReBAC tuples & group hierarchy."""
+
+    def upsert_rebac_hierarchy_and_tuples(
+        self,
+        *,
+        edges: list[ReBACGroupHierarchyEdge],
+        tuples: list[ReBACTuple],
+    ) -> None:
+        ...
+
+    def remove_subject_grants(self, *, tenant_id: str, subject_id: str) -> None:
         ...

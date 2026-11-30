@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from typing import Protocol
 
 import httpx
@@ -12,6 +14,10 @@ from aegis_core.resilience import (
     CircuitBreaker,
     TransientDependencyError,
     execute_with_full_jitter_retry,
+)
+from mcp_erp_bridge.rest_oracle_browser import (
+    StrictTokenBucketRateLimiter,
+    parse_retry_after_seconds,
 )
 
 SOAP12_ENV_NS = "http://www.w3.org/2003/05/soap-envelope"
@@ -37,7 +43,7 @@ class DirectInProcessSOAPTransport:
 
 
 class HttpSOAPTransport:
-    """Circuit-broken + full-jitter-retried HTTP/TLS SOAP 1.2 client for SAP S/4HANA."""
+    """Circuit-broken + rate-limited + full-jitter-retried HTTP/TLS SOAP 1.2 client."""
 
     def __init__(
         self,
@@ -45,15 +51,21 @@ class HttpSOAPTransport:
         timeout_seconds: float = 20.0,
         transport: httpx.BaseTransport | None = None,
         circuit_breaker: CircuitBreaker | None = None,
+        rate_limiter: StrictTokenBucketRateLimiter | None = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
         max_attempts: int = 3,
     ) -> None:
         self._url = endpoint_url
         self._timeout = timeout_seconds
         self._transport = transport
         self._breaker = circuit_breaker or CircuitBreaker("sap-soap-erp", failure_threshold=5)
+        self._limiter = rate_limiter
+        self._sleep = sleep_fn
         self._max_attempts = max_attempts
 
     def post_envelope(self, xml_payload: bytes) -> tuple[int, bytes]:
+        if self._limiter is not None:
+            self._limiter.acquire_or_raise(tenant_id="default", connector="sap_soap")
         headers = {"Content-Type": "application/soap+xml; charset=utf-8"}
 
         def _attempt() -> tuple[int, bytes]:
@@ -62,6 +74,10 @@ class HttpSOAPTransport:
                     resp = client.post(self._url, content=xml_payload, headers=headers)
             except httpx.TransportError as exc:
                 raise TransientDependencyError(f"SAP SOAP transport fault: {exc}") from exc
+            if resp.status_code == 429:
+                wait_s = parse_retry_after_seconds(resp.headers.get("Retry-After"))
+                self._sleep(wait_s)
+                raise TransientDependencyError(f"SAP SOAP HTTP 429; waited {wait_s:.3f}s")
             if resp.status_code in (502, 503, 504):
                 raise TransientDependencyError(f"SAP SOAP gateway HTTP {resp.status_code}")
             return resp.status_code, resp.content
@@ -70,6 +86,7 @@ class HttpSOAPTransport:
             lambda: execute_with_full_jitter_retry(
                 _attempt,
                 max_attempts=self._max_attempts,
+                sleep_fn=self._sleep,
             )
         )
 

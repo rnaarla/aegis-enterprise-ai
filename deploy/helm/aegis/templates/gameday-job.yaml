@@ -1,0 +1,24 @@
+{{- if .Values.chaosGameday.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-vpc-chaos-gameday
+  labels:
+    app.kubernetes.io/name: aegis
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  schedule: {{ .Values.chaosGameday.schedule | quote }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: aegis-platform
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: gameday-runner
+              image: "{{ .Values.global.imageRegistry }}/admin-control-plane@{{ (index .Values.platformServices 5).digest }}"
+              command: ["python", "scripts/run_vpc_chaos_gameday.py"]
+{{- end }}

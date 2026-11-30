@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 from fastapi import FastAPI, Header, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -23,6 +23,16 @@ logger = logging.getLogger("aegis.sre")
 
 class MissingBearerTokenError(PermissionError):
     """Raised when an endpoint requires an RFC 8693 `Authorization: Bearer/DPoP <jwt>` header."""
+
+
+class BoundRequestCredentials(NamedTuple):
+    """Extracted token plus optional RFC 9449 DPoP & RFC 8705 mTLS sender-constraint proofs."""
+
+    token: str
+    dpop_proof: str | None
+    htm: str
+    htu: str
+    mtls_x5t_s256: str | None
 
 
 def extract_bearer_token(authorization: str | None) -> str:
@@ -43,6 +53,24 @@ def extract_bearer_token(authorization: str | None) -> str:
 def require_bearer_token(authorization: str | None = Header(default=None)) -> str:
     """Reusable FastAPI `Depends(require_bearer_token)` failing fast at the HTTP boundary."""
     return extract_bearer_token(authorization)
+
+
+def require_bound_credentials(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    dpop: str | None = Header(default=None, alias="DPoP"),
+    client_cert_x5t: str | None = Header(default=None, alias="X-Client-Cert-Thumbprint-S256"),
+) -> BoundRequestCredentials:
+    """FastAPI dependency extracting token + per-hop DPoP proof + mTLS client cert thumbprint."""
+    tok = extract_bearer_token(authorization)
+    raw_url = str(request.url).split("?", 1)[0]
+    return BoundRequestCredentials(
+        token=tok,
+        dpop_proof=dpop,
+        htm=request.method,
+        htu=raw_url,
+        mtls_x5t_s256=client_cert_x5t,
+    )
 
 
 class ServiceLifecycleState:

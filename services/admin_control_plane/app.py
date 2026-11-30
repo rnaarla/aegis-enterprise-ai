@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -19,6 +19,7 @@ from admin_control_plane.canary_and_governance import (
     DualControlProposal,
     PolicyExplainPlanResult,
 )
+from admin_control_plane.scim_directory import SCIMUserResource
 from admin_control_plane.secret_vault import MaskedConnectorSecret
 from aegis_core.http_middleware import install_aegis_http_layer, require_bearer_token
 from aegis_core.models import ClearanceLevel
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
     from admin_control_plane.portal_api import (
         ControlPlaneService,
         PromptVersionRecord,
+        RuntimeTenantConfig,
         TraceSpanSummary,
     )
 
@@ -73,6 +75,17 @@ class PolicyExplainRequest(BaseModel):
     document_clearance_required: ClearanceLevel
 
 
+class UpdateRuntimeConfigRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    llm_temperature: float = Field(default=0.1, ge=0.0, le=1.0)
+    rag_min_relevance_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    autonomous_po_ceiling_usd: float = Field(default=50_000.0, ge=0.0, le=10_000_000.0)
+    canary_max_error_rate: float = Field(default=0.02, gt=0.0, le=0.5)
+    enable_local_failover: bool = True
+    enable_uuid_pii_surrogates: bool = False
+
+
 def create_admin_control_plane_app(svc: ControlPlaneService) -> FastAPI:
     """Create observable FastAPI app serving Admin REST APIs & Self-Contained `/ui` Portal."""
     from admin_control_plane.portal_api import PromptPromotionError
@@ -98,6 +111,10 @@ def create_admin_control_plane_app(svc: ControlPlaneService) -> FastAPI:
     @app.exception_handler(ValueError)
     async def _handle_bad_input(_req: Request, exc: ValueError) -> JSONResponse:
         return JSONResponse(status_code=400, content={"error": str(exc)})
+
+    @app.exception_handler(KeyError)
+    async def _handle_not_found(_req: Request, exc: KeyError) -> JSONResponse:
+        return JSONResponse(status_code=404, content={"error": str(exc)})
 
     @app.exception_handler(PermissionError)
     async def _handle_dual_control_denied(_req: Request, exc: PermissionError) -> JSONResponse:
@@ -176,6 +193,61 @@ def create_admin_control_plane_app(svc: ControlPlaneService) -> FastAPI:
             bearer_token=tok,
             scim_group=req.scim_group,
             granted_document_ids=req.granted_document_ids,
+        )
+
+    @app.post("/scim/v2/Users", status_code=201, response_model=None)
+    def scim_create_user(
+        payload: dict[str, Any],
+        tok: str = Depends(require_bearer_token),
+    ) -> SCIMUserResource:
+        return svc.scim_create_user(bearer_token=tok, payload=payload)
+
+    @app.get("/scim/v2/Users", response_model=None)
+    def scim_list_users(
+        scim_filter: str | None = Query(default=None, alias="filter"),
+        start_index: int = Query(default=1, alias="startIndex", ge=1),
+        count: int = Query(default=50, ge=1, le=200),
+        tok: str = Depends(require_bearer_token),
+    ) -> dict[str, Any]:
+        return svc.scim_list_users(
+            bearer_token=tok,
+            scim_filter=scim_filter,
+            start_index=start_index,
+            count=count,
+        )
+
+    @app.patch("/scim/v2/Users/{user_id}", response_model=None)
+    def scim_patch_user(
+        user_id: str,
+        payload: dict[str, Any],
+        tok: str = Depends(require_bearer_token),
+    ) -> SCIMUserResource:
+        return svc.scim_patch_user(bearer_token=tok, user_id=user_id, patch_payload=payload)
+
+    @app.delete("/scim/v2/Users/{user_id}", response_model=None)
+    def scim_delete_user(
+        user_id: str,
+        tok: str = Depends(require_bearer_token),
+    ) -> dict[str, Any]:
+        return svc.scim_delete_user(bearer_token=tok, user_id=user_id)
+
+    @app.get("/v1/admin/config", response_model=None)
+    def get_runtime_config(tok: str = Depends(require_bearer_token)) -> RuntimeTenantConfig:
+        return svc.get_runtime_config(bearer_token=tok)
+
+    @app.put("/v1/admin/config", response_model=None)
+    def put_runtime_config(
+        req: UpdateRuntimeConfigRequest,
+        tok: str = Depends(require_bearer_token),
+    ) -> RuntimeTenantConfig:
+        return svc.update_runtime_config(
+            bearer_token=tok,
+            llm_temperature=req.llm_temperature,
+            rag_min_relevance_score=req.rag_min_relevance_score,
+            autonomous_po_ceiling_usd=req.autonomous_po_ceiling_usd,
+            canary_max_error_rate=req.canary_max_error_rate,
+            enable_local_failover=req.enable_local_failover,
+            enable_uuid_pii_surrogates=req.enable_uuid_pii_surrogates,
         )
 
     @app.post("/v1/admin/policy/explain", response_model=None)

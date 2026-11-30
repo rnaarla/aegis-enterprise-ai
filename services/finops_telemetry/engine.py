@@ -15,6 +15,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from aegis_core.http_middleware import install_aegis_http_layer, require_bearer_token
 from aegis_core.ports import DelegationPolicyError, TokenVerifierPort
 from aegis_core.sli_metrics import GLOBAL_SLI_REGISTRY, SLIRegistry
+from finops_telemetry.billing_and_health import (
+    QualitySignalSample,
+    SilentFailureAlert,
+    SilentFailureHealthMonitor,
+    TenantBillingInvoice,
+    UsageBasedBillingMeter,
+)
 from finops_telemetry.budget_governor import (
     AtomicBudgetGovernor,
     BudgetAdmissionResult,
@@ -118,9 +125,11 @@ class FinOpsTelemetryEngine:
         self._benchmarks = (
             dict(benchmarks) if benchmarks is not None else dict(DEFAULT_WORKFLOW_BENCHMARKS)
         )
-        self.budget_governor = AtomicBudgetGovernor()
+        self.budget_governor = AtomicBudgetGovernor(db_path=db_path)
         self.anomaly_detector = WelfordCostAnomalyDetector()
         self._sli = sli_registry or GLOBAL_SLI_REGISTRY
+        self.silent_health = SilentFailureHealthMonitor(sli_registry=self._sli)
+        self.billing_meter = UsageBasedBillingMeter()
         self._init_schema()
 
     def _init_schema(self) -> None:
@@ -200,6 +209,18 @@ class FinOpsTelemetryEngine:
                 ),
             )
             self._conn.commit()
+        self.billing_meter.record_billable_usage(
+            event_id=ev.event_id,
+            tenant_id=ev.tenant_id,
+            cost_center=ev.cost_center,
+            total_tokens=total_toks,
+            computed_cost_usd=cost,
+            verified_resolved=(ev.outcome == "VERIFIED_RESOLVED"),
+        )
+        if ev.outcome == "HUMAN_ESCALATED":
+            self.silent_health.record_signal(
+                QualitySignalSample(tenant_id=ev.tenant_id, human_escalated=True)
+            )
         return cost
 
     def configure_budget(
@@ -334,6 +355,13 @@ class BudgetCheckRequest(BaseModel):
     is_critical_override: bool = False
 
 
+class PrepaidCommitRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    tenant_id: str
+    prepaid_commit_usd: float = Field(ge=0.0)
+
+
 def _enforce_tenant_match(caller_tenant: str, target_tenant: str) -> None:
     if caller_tenant != target_tenant:
         raise DelegationPolicyError(
@@ -411,5 +439,42 @@ def create_finops_app(engine: FinOpsTelemetryEngine, broker: TokenVerifierPort) 
         claims = broker.verify_and_check_revocation(token, required_scope="admin:control_plane")
         _enforce_tenant_match(claims.tenant_id, tenant_id)
         return engine.export_focus_chargeback(tenant_id)
+
+    @app.post("/v1/finops/health/signals", response_model=list[SilentFailureAlert])
+    def record_quality_signal(
+        sample: QualitySignalSample,
+        token: str = Depends(require_bearer_token),
+    ) -> list[SilentFailureAlert]:
+        claims = broker.verify_and_check_revocation(token)
+        _enforce_tenant_match(claims.tenant_id, sample.tenant_id)
+        return engine.silent_health.record_signal(sample)
+
+    @app.get("/v1/finops/health/alerts/{tenant_id}", response_model=list[SilentFailureAlert])
+    def get_silent_health_alerts(
+        tenant_id: str,
+        token: str = Depends(require_bearer_token),
+    ) -> list[SilentFailureAlert]:
+        claims = broker.verify_and_check_revocation(token)
+        _enforce_tenant_match(claims.tenant_id, tenant_id)
+        return engine.silent_health.evaluate_alerts(tenant_id)
+
+    @app.post("/v1/finops/billing/commits")
+    def set_prepaid_commit(
+        req: PrepaidCommitRequest,
+        token: str = Depends(require_bearer_token),
+    ) -> dict[str, Any]:
+        claims = broker.verify_and_check_revocation(token, required_scope="admin:control_plane")
+        _enforce_tenant_match(claims.tenant_id, req.tenant_id)
+        engine.billing_meter.configure_prepaid_commit(req.tenant_id, req.prepaid_commit_usd)
+        return {"status": "configured", "prepaid_commit_usd": req.prepaid_commit_usd}
+
+    @app.get("/v1/finops/billing/invoice/{tenant_id}", response_model=TenantBillingInvoice)
+    def get_billing_invoice(
+        tenant_id: str,
+        token: str = Depends(require_bearer_token),
+    ) -> TenantBillingInvoice:
+        claims = broker.verify_and_check_revocation(token, required_scope="admin:control_plane")
+        _enforce_tenant_match(claims.tenant_id, tenant_id)
+        return engine.billing_meter.generate_invoice(tenant_id)
 
     return app

@@ -10,6 +10,15 @@ networkPolicy:
   allowedInternalCidrs:
     - 10.42.0.0/16
 
+zeroTrustMesh:
+  enabled: true
+  trustDomain: cluster.local
+  strictMtls: true
+
+chaosGameday:
+  enabled: false
+  schedule: "0 3 * * 0"
+
 sreOperability:
   pdbEnabled: true
   hpaEnabled: true

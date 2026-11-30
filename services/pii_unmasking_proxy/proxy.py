@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import AsyncIterator, Iterator
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import anyio
 from fastapi import Depends, FastAPI
@@ -26,6 +26,10 @@ from pii_unmasking_proxy.fpe_and_automaton import (
     assert_no_surrogate_exfiltration,
 )
 from pii_unmasking_proxy.sse_stream import StreamingSurrogateRehydrator, mask_text_entities
+from pii_unmasking_proxy.uuid_ner_fpe import (
+    ContextualNERModelPort,
+    DeterministicUUIDSwapper,
+)
 from pii_unmasking_proxy.vault import EnvelopeEncryptedPIIVault
 
 _STREAM_END = object()
@@ -63,11 +67,12 @@ class ChatCompletionRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1)
     stream: bool = False
     format_preserving_fpe: bool = False
+    surrogate_format: Literal["tag", "uuid"] = "tag"
     tool_calls_to_rehydrate: list[ToolCallFunctionSpec] = Field(default_factory=list)
 
 
 class DeterministicPIIProxy:
-    """Swaps PII/PCI/Codenames pre-LLM (AES-GCM surrogates or Feistel FPE) & guards exfiltration."""
+    """Swaps PII/PCI/Codenames pre-LLM (AES-GCM tags, RFC 4122 UUIDs, or Feistel FPE)."""
 
     def __init__(
         self,
@@ -78,6 +83,7 @@ class DeterministicPIIProxy:
         audit_ledger: AuditLedgerPort,
         custom_entity_dictionary: dict[str, str] | None = None,
         fpe_master_key: bytes | None = None,
+        ner_adapter: ContextualNERModelPort | None = None,
         allowlisted_rehydrate_tools: set[str] | None = None,
         sli_registry: SLIRegistry | None = None,
     ) -> None:
@@ -86,7 +92,10 @@ class DeterministicPIIProxy:
         self._llm = upstream_llm
         self._audit = audit_ledger
         self._automaton = AhoCorasickEntityMatcher(custom_entity_dictionary or {})
-        self._fpe = FeistelNumericFPE(fpe_master_key or os.urandom(32))
+        key_bytes = fpe_master_key or os.urandom(32)
+        self._fpe = FeistelNumericFPE(key_bytes)
+        self._uuid_swapper = DeterministicUUIDSwapper(key_bytes)
+        self._ner = ner_adapter
         self._allowlisted_tools = allowlisted_rehydrate_tools or {
             "sap_create_purchase_order",
             "sap_get_vendor_status",
@@ -94,12 +103,52 @@ class DeterministicPIIProxy:
         }
         self._sli = sli_registry or GLOBAL_SLI_REGISTRY
 
+    def _allocate_surrogate(
+        self,
+        *,
+        session_id: str,
+        entity_type: str,
+        raw_val: str,
+        use_fpe: bool,
+        surrogate_format: Literal["tag", "uuid"],
+    ) -> str:
+        if use_fpe and entity_type == "CC":
+            digits = "".join(c for c in raw_val if c.isdigit())
+            if len(digits) == 16:
+                fpe_pan = self._fpe.mask_credit_card_luhn_preserving(digits, session_id=session_id)
+                self._vault.register_fpe_token(
+                    session_id=session_id, fpe_token=fpe_pan, raw_value=raw_val
+                )
+                self._sli.inc_counter("aegis_pii_fpe_operations_total", 1.0)
+                return fpe_pan
+        if use_fpe and entity_type == "SSN":
+            ssn_digits = "".join(c for c in raw_val if c.isdigit())
+            if len(ssn_digits) == 9:
+                fpe_ssn = self._fpe.mask_ssn_format_preserving(ssn_digits, session_id=session_id)
+                self._vault.register_fpe_token(
+                    session_id=session_id, fpe_token=fpe_ssn, raw_value=raw_val
+                )
+                self._sli.inc_counter("aegis_pii_fpe_operations_total", 1.0)
+                return fpe_ssn
+        if surrogate_format == "uuid":
+            syn_uuid = self._uuid_swapper.derive_uuid(
+                session_id=session_id, entity_type=entity_type, raw_value=raw_val
+            )
+            self._vault.register_fpe_token(
+                session_id=session_id, fpe_token=syn_uuid, raw_value=raw_val
+            )
+            return syn_uuid
+        return self._vault.mask_entity(
+            session_id=session_id, entity_type=entity_type, raw_value=raw_val
+        )
+
     def _mask_single_text(
         self,
         text: str,
         *,
         session_id: str,
         use_fpe: bool,
+        surrogate_format: Literal["tag", "uuid"] = "tag",
     ) -> tuple[str, list[str]]:
         tags: list[str] = []
         # 1. Single-pass O(L + Z) Aho-Corasick scan for 10,000+ custom deal/client codenames
@@ -109,8 +158,12 @@ class DeterministicPIIProxy:
             cur = 0
             for start, end, etype in ac_hits:
                 pieces.append(text[cur:start])
-                tag = self._vault.mask_entity(
-                    session_id=session_id, entity_type=etype, raw_value=text[start:end]
+                tag = self._allocate_surrogate(
+                    session_id=session_id,
+                    entity_type=etype,
+                    raw_val=text[start:end],
+                    use_fpe=use_fpe,
+                    surrogate_format=surrogate_format,
                 )
                 tags.append(tag)
                 pieces.append(tag)
@@ -118,21 +171,35 @@ class DeterministicPIIProxy:
             pieces.append(text[cur:])
             text = "".join(pieces)
 
-        # 2. Single-pass O(L) regex + Luhn/IRS check with optional Feistel FPE for 16-digit PANs
+        # 2. Optional pluggable local NER / HIPAA PHI token classifier
+        if self._ner is not None:
+            ner_hits = self._ner.detect_entities(text)
+            if ner_hits:
+                ner_pieces: list[str] = []
+                cur = 0
+                for ent in ner_hits:
+                    ner_pieces.append(text[cur : ent.start])
+                    tag = self._allocate_surrogate(
+                        session_id=session_id,
+                        entity_type=ent.entity_type,
+                        raw_val=ent.raw_text,
+                        use_fpe=use_fpe,
+                        surrogate_format=surrogate_format,
+                    )
+                    tags.append(tag)
+                    ner_pieces.append(tag)
+                    cur = ent.end
+                ner_pieces.append(text[cur:])
+                text = "".join(ner_pieces)
+
+        # 3. Single-pass O(L) regex + Luhn/IRS check with optional Feistel FPE / UUID
         def _mask_cb(etype: str, raw_val: str) -> str:
-            if use_fpe and etype == "CC":
-                digits = "".join(c for c in raw_val if c.isdigit())
-                if len(digits) == 16:
-                    fpe_pan = self._fpe.mask_credit_card_luhn_preserving(
-                        digits, session_id=session_id
-                    )
-                    self._vault.register_fpe_token(
-                        session_id=session_id, fpe_token=fpe_pan, raw_value=raw_val
-                    )
-                    self._sli.inc_counter("aegis_pii_fpe_operations_total", 1.0)
-                    return fpe_pan
-            return self._vault.mask_entity(
-                session_id=session_id, entity_type=etype, raw_value=raw_val
+            return self._allocate_surrogate(
+                session_id=session_id,
+                entity_type=etype,
+                raw_val=raw_val,
+                use_fpe=use_fpe,
+                surrogate_format=surrogate_format,
             )
 
         masked, regex_tags = mask_text_entities(text, _mask_cb)
@@ -149,13 +216,17 @@ class DeterministicPIIProxy:
         actor_id: str,
         jti: str,
         use_fpe: bool = False,
+        surrogate_format: Literal["tag", "uuid"] = "tag",
     ) -> tuple[list[dict[str, str]], list[str]]:
         masked_msgs: list[dict[str, str]] = []
         all_tags: list[str] = []
 
         for msg in messages:
             masked_content, tags = self._mask_single_text(
-                msg.content, session_id=session_id, use_fpe=use_fpe
+                msg.content,
+                session_id=session_id,
+                use_fpe=use_fpe,
+                surrogate_format=surrogate_format,
             )
             masked_msgs.append({"role": msg.role, "content": masked_content})
             all_tags.extend(tags)
@@ -182,7 +253,7 @@ class DeterministicPIIProxy:
         session_id: str,
         tool_call: ToolCallFunctionSpec,
     ) -> dict[str, Any]:
-        """Deterministically rehydrate `<IBAN_001>` inside JSON `tool_calls` ONLY for trusted tools."""
+        """Deterministically rehydrate surrogates/UUIDs/FPE inside JSON `tool_calls` for trusted tools."""
         if tool_call.name not in self._allowlisted_tools:
             raise PIIExfiltrationBlockedError(
                 f"Tool {tool_call.name!r} is not allowlisted to receive rehydrated PII arguments"
@@ -191,6 +262,9 @@ class DeterministicPIIProxy:
             lambda tag: self._vault.unmask_tag(session_id=session_id, surrogate_tag=tag)
         )
         rehydrated_json = rehydrator.feed(tool_call.arguments_json) + rehydrator.flush()
+        rehydrated_json, _ = self._restore_fpe_tokens_in_text(
+            session_id=session_id, text=rehydrated_json
+        )
         parsed: dict[str, Any] = json.loads(rehydrated_json)
         return parsed
 
@@ -198,18 +272,25 @@ class DeterministicPIIProxy:
         restored_fpe: list[str] = []
         for fpe_tok in self._vault.active_fpe_tokens(session_id=session_id):
             if fpe_tok in text:
-                raw_pan = self._vault.unmask_fpe_token(session_id=session_id, fpe_token=fpe_tok)
-                if raw_pan is not None:
-                    text = text.replace(fpe_tok, raw_pan)
+                raw_val = self._vault.unmask_fpe_token(session_id=session_id, fpe_token=fpe_tok)
+                if raw_val is not None:
+                    text = text.replace(fpe_tok, raw_val)
                     restored_fpe.append(fpe_tok)
             else:
                 compact = fpe_tok.replace("-", "")
-                if compact in text:
-                    dec_pan = self._fpe.unmask_credit_card_luhn_preserving(
-                        fpe_tok, session_id=session_id
-                    )
-                    text = text.replace(compact, dec_pan)
-                    restored_fpe.append(fpe_tok)
+                if compact in text and compact.isdigit():
+                    if len(compact) == 16:
+                        dec_pan = self._fpe.unmask_credit_card_luhn_preserving(
+                            fpe_tok, session_id=session_id
+                        )
+                        text = text.replace(compact, dec_pan)
+                        restored_fpe.append(fpe_tok)
+                    elif len(compact) == 9:
+                        dec_ssn = self._fpe.unmask_ssn_format_preserving(
+                            fpe_tok, session_id=session_id
+                        )
+                        text = text.replace(compact, dec_ssn)
+                        restored_fpe.append(fpe_tok)
         return text, restored_fpe
 
     def complete_sync(
@@ -227,6 +308,7 @@ class DeterministicPIIProxy:
             actor_id=claims.act.sub,
             jti=claims.jti,
             use_fpe=req.format_preserving_fpe,
+            surrogate_format=req.surrogate_format,
         )
         raw_llm_output = self._llm.complete(masked_msgs, req.model)
         try:
@@ -249,7 +331,7 @@ class DeterministicPIIProxy:
         )
         restored_output = rehydrator.feed(raw_llm_output) + rehydrator.flush()
         restored_fpe: list[str] = []
-        if req.format_preserving_fpe:
+        if req.format_preserving_fpe or req.surrogate_format == "uuid":
             restored_output, restored_fpe = self._restore_fpe_tokens_in_text(
                 session_id=req.session_id, text=restored_output
             )
@@ -313,13 +395,14 @@ class DeterministicPIIProxy:
             actor_id=claims.act.sub,
             jti=claims.jti,
             use_fpe=req.format_preserving_fpe,
+            surrogate_format=req.surrogate_format,
         )
         rehydrator = StreamingSurrogateRehydrator(
             lambda tag: self._vault.unmask_tag(session_id=req.session_id, surrogate_tag=tag)
         )
         fpe_tokens = (
             self._vault.active_fpe_tokens(session_id=req.session_id)
-            if req.format_preserving_fpe
+            if (req.format_preserving_fpe or req.surrogate_format == "uuid")
             else []
         )
         fpe_carry = ""
@@ -336,9 +419,9 @@ class DeterministicPIIProxy:
                     session_id=req.session_id, text=combined
                 )
                 restored_fpe_all.extend(hit_fpe)
-                # Hold <=18 trailing chars only if they match a prefix of an active FPE token
+                # Hold <=36 trailing chars only if they match a prefix of an active FPE/UUID token
                 hold = 0
-                for k in range(min(18, len(combined)), 0, -1):
+                for k in range(min(36, len(combined)), 0, -1):
                     suffix = combined[-k:]
                     if any(
                         ft.startswith(suffix) or ft.replace("-", "").startswith(suffix)

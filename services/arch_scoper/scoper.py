@@ -5,8 +5,10 @@ from __future__ import annotations
 import math
 from typing import Any, Literal
 
+from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, Field
 
+from aegis_core.http_middleware import install_aegis_http_layer
 from arch_scoper.optimizer_oscal import (
     generate_customer_gitops_values_yaml,
     generate_eu_ai_act_conformity_dossier,
@@ -24,7 +26,16 @@ class ScopeDiscoveryIntake(BaseModel):
     compliance_regimes: list[Literal["SOC2", "PCI_DSS", "HIPAA", "SEC_FINRA_MNPI", "FEDRAMP_HIGH"]]
     air_gapped_vpc_required: bool
     requested_hosted_public_llm_api: bool = False
-    legacy_sources: list[Literal["SAP_SOAP", "COBOL_MAINFRAME", "SCANNED_PDFS", "SHAREPOINT"]]
+    legacy_sources: list[
+        Literal[
+            "SAP_SOAP",
+            "ORACLE_ERP",
+            "COBOL_MAINFRAME",
+            "DB2_CDC",
+            "SCANNED_PDFS",
+            "SHAREPOINT",
+        ]
+    ]
     peak_concurrent_users: int = Field(ge=1, le=50_000)
     corpus_document_count: int = Field(ge=100, le=100_000_000)
     autonomous_write_max_usd: float = Field(default=0.0, ge=0.0)
@@ -136,11 +147,43 @@ class ArchitectureScoperEngine:
         if intake.air_gapped_vpc_required:
             modules.append("P2: Air-Gapped Helm + Zarf Deployer")
 
-        if any(s in intake.legacy_sources for s in ("COBOL_MAINFRAME", "SCANNED_PDFS")):
+        if any(
+            s in intake.legacy_sources
+            for s in ("COBOL_MAINFRAME", "DB2_CDC", "SCANNED_PDFS", "SHAREPOINT")
+        ):
             modules.append("P3: Unstructured Legacy Ingestor (OCR + COBOL)")
 
-        if "SAP_SOAP" in intake.legacy_sources:
+        if any(s in intake.legacy_sources for s in ("SAP_SOAP", "ORACLE_ERP")):
             modules.append("P5: Raw MCP-to-ERP SOAP Bridge")
+        elif intake.autonomous_write_max_usd > 0:
+            conflicts.append(
+                ConstraintConflict(
+                    conflict_code="AUTONOMOUS_WRITE_WITHOUT_ERP_CONNECTOR",
+                    severity="WARNING",
+                    explanation=(
+                        "Autonomous write authority requested without SAP_SOAP or ORACLE_ERP "
+                        "selected in legacy_sources."
+                    ),
+                    enforced_resolution="Auto-included P5 MCP Bridge for governed write execution.",
+                )
+            )
+            modules.append("P5: Raw MCP-to-ERP SOAP Bridge")
+
+        if (
+            "HIPAA" in intake.compliance_regimes
+            and intake.requested_hosted_public_llm_api
+            and not intake.air_gapped_vpc_required
+        ):
+            conflicts.append(
+                ConstraintConflict(
+                    conflict_code="HIPAA_PHI_PUBLIC_LLM_API",
+                    severity="WARNING",
+                    explanation="HIPAA PHI workloads routed to hosted cloud LLM require pre-flight PHI redaction.",
+                    enforced_resolution=(
+                        "Enforced P6 Deterministic PII/PHI Proxy + P8 On-Prem Triage before egress."
+                    ),
+                )
+            )
 
         if any(r in intake.compliance_regimes for r in ("PCI_DSS", "HIPAA", "SEC_FINRA_MNPI")):
             modules.append("P6: Deterministic PII Unmasking Proxy")
@@ -150,7 +193,7 @@ class ArchitectureScoperEngine:
             modules.append("P7: Async Temporal Approval Gate")
 
         modules.append("P10: Historical Shadow Replay Harness")
-        sorted_modules = sorted(modules)
+        sorted_modules = sorted(set(modules))
 
         gpu_type, gpu_count, vram_gb, gpu_monthly_usd, proj_ttft = solve_optimal_gpu_topology(
             peak_concurrent_users=intake.peak_concurrent_users,
@@ -226,17 +269,33 @@ class ArchitectureScoperEngine:
             ),
         ]
 
-        diagram = "\n".join(
-            [
-                "flowchart LR",
-                '    IdP["Client Enterprise IdP"] --> Broker["P1: RFC 8693 Delegation Broker"]',
-                '    Broker --> Triage["P8: Local AWQ 8B Triage"]',
-                '    Triage --> PII["P6: AES-GCM PII SSE Proxy"]',
-                '    Broker --> RAG["P4: Postgres 18 FORCE RLS RAG"]',
-                '    RAG --> MCP["P5 & P7: Temporal + SAP SOAP MCP"]',
-                '    MCP --> Admin["P9, P10 & P12: Shadow Gate & Admin Portal"]',
-            ]
-        )
+        diag_lines = ["flowchart LR", '    IdP["Client Enterprise IdP"] --> Broker["P1: RFC 8693 Delegation Broker"]']
+        if intake.air_gapped_vpc_required:
+            diag_lines.append('    subgraph VPC["Zero-Egress Air-Gapped Customer VPC (P2)"]')
+        has_p8 = any(m.startswith("P8:") for m in sorted_modules)
+        has_p6 = any(m.startswith("P6:") for m in sorted_modules)
+        has_p3 = any(m.startswith("P3:") for m in sorted_modules)
+        has_p5 = any(m.startswith("P5:") for m in sorted_modules)
+        has_p7 = any(m.startswith("P7:") for m in sorted_modules)
+
+        if has_p8 and has_p6:
+            diag_lines.append('    Broker --> Triage["P8: Local AWQ 8B Triage"]')
+            diag_lines.append('    Triage --> PII["P6: Deterministic PII Proxy"]')
+        if has_p3:
+            diag_lines.append('    ETL["P3: Legacy COBOL/DB2/OCR Ingestor"] --> RAG["P4: Postgres 18 FORCE RLS RAG"]')
+        diag_lines.append('    Broker --> RAG["P4: Postgres 18 FORCE RLS RAG"]')
+        if has_p5 and has_p7:
+            diag_lines.append('    RAG --> Gate["P7: Temporal Approval Gate"]')
+            diag_lines.append('    Gate --> MCP["P5: SAP/Oracle MCP Bridge"]')
+            diag_lines.append('    MCP --> Admin["P9, P10 & P12: FinOps, Shadow & Admin Portal"]')
+        elif has_p5:
+            diag_lines.append('    RAG --> MCP["P5: SAP/Oracle MCP Bridge"]')
+            diag_lines.append('    MCP --> Admin["P9, P10 & P12: FinOps, Shadow & Admin Portal"]')
+        else:
+            diag_lines.append('    RAG --> Admin["P9, P10 & P12: FinOps, Shadow & Admin Portal"]')
+        if intake.air_gapped_vpc_required:
+            diag_lines.append("    end")
+        diagram = "\n".join(diag_lines)
         valid_diag, diag_msg = validate_mermaid_flowchart_syntax(diagram)
         if not valid_diag:
             raise ValueError(f"Generated invalid Mermaid diagram: {diag_msg}")
@@ -293,3 +352,16 @@ class ArchitectureScoperEngine:
             gitops_helm_values_yaml=helm_yaml,
             monte_carlo_schedule_risk=mc_risk,
         )
+
+
+def create_scoper_app(engine: ArchitectureScoperEngine | None = None) -> FastAPI:
+    """Expose Stage 11 Technical Discovery & SOW Scoper as an observable FastAPI HTTP service."""
+    scoper = engine or ArchitectureScoperEngine()
+    app = FastAPI(title="Aegis Technical Discovery & SOW Scoper API", version="0.3.0")
+    install_aegis_http_layer(app, service_name="arch-scoper")
+
+    @app.post("/v1/scoper/sow", response_model=GeneratedSOWPackage)
+    def post_generate_sow(intake: ScopeDiscoveryIntake) -> GeneratedSOWPackage:
+        return scoper.generate_sow(intake)
+
+    return app

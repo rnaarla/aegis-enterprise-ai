@@ -106,6 +106,45 @@ class FeistelNumericFPE:
         prefix15 = clean[0] + dec_core
         return prefix15 + compute_luhn_check_digit(prefix15)
 
+    @staticmethod
+    def _is_valid_irs_ssn9(ssn9: str) -> bool:
+        return (
+            len(ssn9) == 9
+            and ssn9.isdigit()
+            and ssn9[0:3] not in ("000", "666")
+            and not ssn9.startswith("9")
+            and ssn9[3:5] != "00"
+            and ssn9[5:9] != "0000"
+        )
+
+    def mask_ssn_format_preserving(self, raw_ssn: str, *, session_id: str) -> str:
+        """Black-Rogaway cycle-walking Feistel FPE producing IRS-valid `DDD-DD-DDDD` SSNs."""
+        clean = "".join(ch for ch in raw_ssn if ch.isdigit())
+        if not self._is_valid_irs_ssn9(clean):
+            raise ValueError("SSN FPE requires valid 9-digit IRS SSN")
+        lead = clean[0]
+        cur = clean[1:9]
+        for _ in range(64):
+            cur = self.encrypt_digits(cur, session_id=session_id, tweak=f"ssn:{lead}")
+            if self._is_valid_irs_ssn9(lead + cur):
+                full = lead + cur
+                return f"{full[0:3]}-{full[3:5]}-{full[5:9]}"
+        raise RuntimeError("SSN cycle-walking exceeded 64 iterations")  # pragma: no cover
+
+    def unmask_ssn_format_preserving(self, cipher_ssn: str, *, session_id: str) -> str:
+        """Bijectively invert `mask_ssn_format_preserving` back to `DDD-DD-DDDD`."""
+        clean = "".join(ch for ch in cipher_ssn if ch.isdigit())
+        if len(clean) != 9:
+            raise ValueError("SSN FPE unmask requires 9-digit synthetic SSN")
+        lead = clean[0]
+        cur = clean[1:9]
+        for _ in range(64):
+            cur = self.decrypt_digits(cur, session_id=session_id, tweak=f"ssn:{lead}")
+            if self._is_valid_irs_ssn9(lead + cur):
+                full = lead + cur
+                return f"{full[0:3]}-{full[3:5]}-{full[5:9]}"
+        raise RuntimeError("SSN cycle-walking decrypt exceeded 64 iterations")  # pragma: no cover
+
 
 class AhoCorasickEntityMatcher:
     """True `O(L + Z)` Aho-Corasick Trie Automaton with BFS Failure Links for 10,000+ Deal Codenames."""

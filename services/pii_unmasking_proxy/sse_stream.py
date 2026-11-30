@@ -7,8 +7,8 @@ from collections.abc import Callable
 
 from aegis_core.pii_scanner import mask_text_entities, passes_luhn_checksum
 
-_SURROGATE_TAG_RE = re.compile(r"^<(?:SSN|CC|IBAN|EMAIL|PERSON|DEAL|CLIENT)_\d{3}>$")
-MAX_SURROGATE_TAG_LEN = 18
+_SURROGATE_TAG_RE = re.compile(r"^<[A-Z][A-Z0-9_]{1,22}_\d{3}>$")
+MAX_SURROGATE_TAG_LEN = 28
 
 
 class StreamingSurrogateRehydrator:
