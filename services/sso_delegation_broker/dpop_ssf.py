@@ -19,7 +19,7 @@ from aegis_core.crypto import (
 )
 from aegis_core.dsa import BoundedLRUTTLCache
 from aegis_core.models import AuditEventType
-from aegis_core.ports import AuditLedgerPort, RevocationStorePort
+from aegis_core.ports import AuditLedgerPort, ReplayNonceStorePort, RevocationStorePort
 from aegis_core.sli_metrics import GLOBAL_SLI_REGISTRY, SLIRegistry
 
 
@@ -64,18 +64,48 @@ def mint_dpop_proof(
     )
 
 
+class InMemoryReplayNonceStore:
+    """Single-node `O(1)` bounded LRU-TTL nonce store for local/demo deployments."""
+
+    def __init__(self, *, max_size: int = 100_000, default_ttl_seconds: float = 240.0) -> None:
+        self._cache: BoundedLRUTTLCache[str, bool] = BoundedLRUTTLCache(
+            max_size=max_size,
+            default_ttl_seconds=default_ttl_seconds,
+        )
+
+    def check_and_mark_seen(self, nonce_key: str, ttl_seconds: int) -> bool:
+        if self._cache.get(nonce_key) is not None:
+            return False
+        self._cache.put(nonce_key, True, ttl_seconds=float(max(1, ttl_seconds)))
+        return True
+
+
+class RedisReplayNonceStore:
+    """Multi-replica atomic `SET NX EX` Redis/Valkey nonce store preventing cross-pod DPoP replay."""
+
+    def __init__(self, redis_client: Any, key_prefix: str = "aegis:dpop:jti") -> None:
+        self._redis = redis_client
+        self._prefix = key_prefix
+
+    def check_and_mark_seen(self, nonce_key: str, ttl_seconds: int) -> bool:
+        full_key = f"{self._prefix}:{nonce_key}"
+        acquired = self._redis.set(full_key, "1", nx=True, ex=max(1, ttl_seconds))
+        return bool(acquired)
+
+
 class DPoPProofVerifier:
-    """Verifies RFC 9449 DPoP sender-constrained proofs with `O(1)` bounded `jti` anti-replay."""
+    """Verifies RFC 9449 DPoP sender-constrained proofs with `O(1)` bounded/shared `jti` anti-replay."""
 
     def __init__(
         self,
         *,
         max_clock_skew_seconds: int = 120,
         replay_cache_size: int = 100_000,
+        nonce_store: ReplayNonceStorePort | None = None,
         sli_registry: SLIRegistry | None = None,
     ) -> None:
         self._skew = max_clock_skew_seconds
-        self._replay_cache: BoundedLRUTTLCache[str, bool] = BoundedLRUTTLCache(
+        self._nonce_store: ReplayNonceStorePort = nonce_store or InMemoryReplayNonceStore(
             max_size=replay_cache_size,
             default_ttl_seconds=float(max_clock_skew_seconds * 2),
         )
@@ -155,10 +185,9 @@ class DPoPProofVerifier:
                 raise TokenVerificationError("DPoP ath does not match presented access token")
 
         proof_jti = f"{computed_jkt}:{claims['jti']}"
-        if self._replay_cache.get(proof_jti) is not None:
+        if not self._nonce_store.check_and_mark_seen(proof_jti, self._skew * 2):
             self._sli.inc_counter("aegis_dpop_verifications_total", 1.0, {"outcome": "replayed"})
             raise TokenVerificationError("DPoP proof replay detected (duplicate jti)")
-        self._replay_cache.put(proof_jti, True)
         self._sli.inc_counter("aegis_dpop_verifications_total", 1.0, {"outcome": "verified"})
         return computed_jkt
 

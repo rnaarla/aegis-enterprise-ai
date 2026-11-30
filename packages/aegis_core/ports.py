@@ -139,6 +139,29 @@ class RevocationStorePort(Protocol):
 
 
 @runtime_checkable
+class ReplayNonceStorePort(Protocol):
+    """Atomic single-use JTI / nonce store preventing cross-pod DPoP & SSF replay."""
+
+    def check_and_mark_seen(self, nonce_key: str, ttl_seconds: int) -> bool:
+        """Return `True` if `nonce_key` was unseen (now recorded), `False` on replay."""
+        ...
+
+
+@runtime_checkable
+class KeyRotatorPort(TokenBrokerPort, Protocol):
+    """Administrative port for zero-downtime keyring rotation and emergency agent killswitches."""
+
+    def public_jwks(self) -> dict[str, Any]:
+        ...
+
+    def rotate_signing_key(self, *, tenant_id: str = "system") -> str:
+        ...
+
+    def killswitch_agent(self, *, tenant_id: str, agent_id: str, reason: str) -> tuple[int, str]:
+        ...
+
+
+@runtime_checkable
 class AuditLedgerPort(Protocol):
     """Port for append-only, SHA-256 hash-chained compliance audit logging."""
 

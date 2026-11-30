@@ -30,6 +30,7 @@ class _SessionVaultBucket:
     hmac_to_tag: dict[str, str] = field(default_factory=dict)
     tag_to_entry: dict[str, EncryptedVaultEntry] = field(default_factory=dict)
     surname_to_tag: dict[str, str] = field(default_factory=dict)
+    fpe_token_to_entry: dict[str, EncryptedVaultEntry] = field(default_factory=dict)
 
 
 class EnvelopeEncryptedPIIVault:
@@ -132,3 +133,38 @@ class EnvelopeEncryptedPIIVault:
                 return None
             entry = bucket.tag_to_entry.get(surrogate_tag)
             return entry.ciphertext if entry is not None else None
+
+    def register_fpe_token(self, *, session_id: str, fpe_token: str, raw_value: str) -> None:
+        """Store AES-256-GCM encrypted original PAN formatting keyed by synthetic FPE token."""
+        normalized = raw_value.strip()
+        with self._lock:
+            bucket = self._get_or_create_bucket_locked(session_id)
+            if fpe_token in bucket.fpe_token_to_entry:
+                return
+            nonce = os.urandom(12)
+            aad = f"{session_id}|{fpe_token}|FPE_CC".encode()
+            ciphertext = AESGCM(bucket.dek).encrypt(nonce, normalized.encode("utf-8"), aad)
+            bucket.fpe_token_to_entry[fpe_token] = EncryptedVaultEntry(
+                surrogate_tag=fpe_token,
+                entity_type="FPE_CC",
+                nonce=nonce,
+                ciphertext=ciphertext,
+            )
+
+    def active_fpe_tokens(self, *, session_id: str) -> list[str]:
+        with self._lock:
+            bucket = self._sessions.get(session_id)
+            return list(bucket.fpe_token_to_entry.keys()) if bucket is not None else []
+
+    def unmask_fpe_token(self, *, session_id: str, fpe_token: str) -> str | None:
+        """Decrypt an FPE synthetic PAN back to its exact original caller representation."""
+        with self._lock:
+            bucket = self._sessions.get(session_id)
+            if bucket is None:
+                return None
+            entry = bucket.fpe_token_to_entry.get(fpe_token)
+            if entry is None:
+                return None
+            dek = bucket.dek
+        aad = f"{session_id}|{entry.surrogate_tag}|FPE_CC".encode()
+        return AESGCM(dek).decrypt(entry.nonce, entry.ciphertext, aad).decode("utf-8")

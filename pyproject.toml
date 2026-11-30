@@ -40,9 +40,10 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-where = ["packages", "services", "."]
+where = ["packages", "services", "enterprise", "."]
 include = [
     "aegis_core*",
+    "aegis_enterprise*",
     "sso_delegation_broker*",
     "legacy_ingestor*",
     "secure_rag_engine*",
@@ -71,7 +72,7 @@ warn_redundant_casts = true
 warn_unused_ignores = true
 check_untyped_defs = true
 explicit_package_bases = true
-mypy_path = ["packages", "services", "."]
+mypy_path = ["packages", "services", "enterprise", "."]
 
 [[tool.mypy.overrides]]
 module = ["lxml.*"]
@@ -80,7 +81,7 @@ ignore_missing_imports = true
 [tool.ruff]
 target-version = "py312"
 line-length = 120
-src = ["packages", "services", "enterprise_twin", "tests"]
+src = ["packages", "services", "enterprise", "enterprise_twin", "benchmarks", "scripts", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "N", "SIM", "RUF"]
@@ -89,13 +90,15 @@ ignore = ["S101", "B008"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["S105", "S106", "S603", "S607"]
 "enterprise_twin/**/*.py" = ["S105", "S106", "S603", "S607"]
+"benchmarks/**/*.py" = ["S105", "S106", "S603", "S607"]
+"scripts/**/*.py" = ["S105", "S106", "S603", "S607"]
 
 [tool.pytest.ini_options]
 minversion = "8.0"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-pythonpath = ["packages", "services", "."]
+pythonpath = ["packages", "services", "enterprise", "."]
 addopts = "-ra -q --strict-markers"
 markers = [
     "unit: Fast isolated unit tests with zero external daemon or process dependencies",

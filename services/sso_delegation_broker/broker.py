@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any
 
@@ -111,7 +112,8 @@ class SSODelegationBroker:
         self._agents = agent_registry
         self._revocation = revocation_store
         self._audit = audit_ledger
-        self._keyring = SigningKeyRing(signing_key)
+        self._keyring = SigningKeyRing(signing_key, max_retained_keys=8)
+        self._rotation_lock = threading.RLock()
         self._telemetry = telemetry or AegisTelemetry("aegis-sso-broker")
         self._sli = sli_registry or GLOBAL_SLI_REGISTRY
         self._dpop_verifier = DPoPProofVerifier(sli_registry=self._sli)
@@ -144,9 +146,13 @@ class SSODelegationBroker:
         return self._keyring.public_jwks()
 
     def rotate_signing_key(self, *, tenant_id: str = "system") -> str:
-        """Zero-downtime signing key rollover; existing tokens remain verifiable via JWKS ring."""
-        new_key = self._keyring.rotate()
-        self._verifier.reload_jwks(self.public_jwks())
+        """Zero-downtime signing key rollover; pre-stages public JWK before switching signer."""
+        with self._rotation_lock:
+            candidate = SigningKeyPair.generate_es256()
+            staged_jwks = {"keys": [candidate.public_jwk, *self.public_jwks()["keys"]]}
+            self._verifier.reload_jwks(staged_jwks)
+            new_key = self._keyring.rotate(candidate)
+            self._verifier.reload_jwks(self.public_jwks())
         self._sli.inc_counter("aegis_keyring_rotations_total", 1.0)
         self._audit.append(
             tenant_id=tenant_id,

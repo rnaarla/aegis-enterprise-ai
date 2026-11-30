@@ -1,0 +1,9 @@
+Aegis Enterprise AI
+Copyright 2026 Aegis Enterprise AI Contributors
+
+Core runtime, protocols, and community services (`packages/`, `services/`,
+`enterprise_twin/`, `apps/`, `deploy/`) are licensed under the Apache License,
+Version 2.0 (see `LICENSE`).
+
+Files located inside the `enterprise/` directory are excluded from the Apache 2.0
+grant and are governed exclusively by `enterprise/LICENSE.ENTERPRISE`.

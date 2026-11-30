@@ -42,6 +42,13 @@ resource "aws_security_group" "privatelink_tls" {
     protocol    = "tcp"
     cidr_blocks = [var.vpc_cidr]
   }
+
+  egress {
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = [var.vpc_cidr]
+  }
 }
 
 resource "aws_vpc_endpoint" "interface_endpoints" {
@@ -52,4 +59,16 @@ resource "aws_vpc_endpoint" "interface_endpoints" {
   private_dns_enabled = true
   subnet_ids          = [for s in aws_subnet.private_enclave : s.id]
   security_group_ids  = [aws_security_group.privatelink_tls.id]
+}
+
+output "vpc_id" {
+  value = aws_vpc.aegis_airgap.id
+}
+
+output "private_subnet_ids" {
+  value = [for s in aws_subnet.private_enclave : s.id]
+}
+
+output "privatelink_security_group_id" {
+  value = aws_security_group.privatelink_tls.id
 }

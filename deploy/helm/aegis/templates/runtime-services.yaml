@@ -44,6 +44,8 @@ spec:
               value: "1"
             - name: AEGIS_TENANT_ID
               value: {{ $.Values.global.tenantId | quote }}
+            - name: AEGIS_DEMO_TWIN_ENABLED
+              value: {{ ternary "true" "false" $.Values.enterpriseTwin.enabled | quote }}
             - name: AEGIS_SERVICE_NAME
               value: {{ .name | quote }}
           resources:

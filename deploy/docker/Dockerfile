@@ -9,9 +9,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
 WORKDIR /build
-COPY pyproject.toml README.md ./
+COPY pyproject.toml LICENSE NOTICE README.md ./
 COPY packages ./packages
 COPY services ./services
+COPY enterprise ./enterprise
 COPY enterprise_twin ./enterprise_twin
 
 RUN python -m venv /opt/aegis-venv && \
@@ -31,8 +32,10 @@ RUN groupadd -g 65532 nonroot && \
     chown -R 65532:65532 /opt/aegis
 
 COPY --from=builder --chown=65532:65532 /opt/aegis-venv /opt/aegis-venv
+COPY --chown=65532:65532 LICENSE NOTICE /opt/aegis/
 COPY --chown=65532:65532 packages /opt/aegis/packages
 COPY --chown=65532:65532 services /opt/aegis/services
+COPY --chown=65532:65532 enterprise /opt/aegis/enterprise
 COPY --chown=65532:65532 enterprise_twin /opt/aegis/enterprise_twin
 COPY --chown=65532:65532 apps/admin_portal/public /opt/aegis/apps/admin_portal/public
 
@@ -40,7 +43,7 @@ WORKDIR /opt/aegis
 USER 65532:65532
 EXPOSE 8080
 
-ARG AEGIS_SERVICE_NAME="sso-broker"
+ARG AEGIS_SERVICE_NAME="sso-delegation-broker"
 ENV AEGIS_SERVICE_NAME=${AEGIS_SERVICE_NAME}
 
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \

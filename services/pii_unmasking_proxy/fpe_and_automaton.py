@@ -86,7 +86,7 @@ class FeistelNumericFPE:
         return f"{left:0{half}d}{right:0{half}d}"
 
     def mask_credit_card_luhn_preserving(self, raw_pan: str, *, session_id: str) -> str:
-        """Preserve synthetic test BIN `400000` + Feistel-encrypt middle 8 digits + valid Luhn digit."""
+        """Preserve leading BIN digit + Feistel-encrypt middle 14 digits + valid Luhn check digit."""
         clean = "".join(ch for ch in raw_pan if ch.isdigit())
         if len(clean) != 16:
             raise ValueError("Luhn FPE requires standard 16-digit PAN")
@@ -96,6 +96,15 @@ class FeistelNumericFPE:
         check = compute_luhn_check_digit(prefix15)
         full = prefix15 + check
         return f"{full[0:4]}-{full[4:8]}-{full[8:12]}-{full[12:16]}"
+
+    def unmask_credit_card_luhn_preserving(self, cipher_pan: str, *, session_id: str) -> str:
+        """Bijectively invert `mask_credit_card_luhn_preserving` for any Luhn-valid 16-digit PAN."""
+        clean = "".join(ch for ch in cipher_pan if ch.isdigit())
+        if len(clean) != 16:
+            raise ValueError("Luhn FPE unmask requires 16-digit synthetic PAN")
+        dec_core = self.decrypt_digits(clean[1:15], session_id=session_id, tweak=f"pan:{clean[0]}")
+        prefix15 = clean[0] + dec_core
+        return prefix15 + compute_luhn_check_digit(prefix15)
 
 
 class AhoCorasickEntityMatcher:

@@ -223,6 +223,7 @@ async def _execute_ciso_pov(dsn: str) -> None:
         # ---------------------------------------------------------------------
         rev_resp = await b_client.post(
             "/v1/oauth/revoke",
+            headers={"Authorization": f"Bearer {elena_jwt}"},
             json={
                 "mode": "jti",
                 "tenant_id": "meridian-fin",

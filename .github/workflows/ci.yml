@@ -7,18 +7,16 @@ on:
     branches: ["main"]
   workflow_dispatch:
 
-# Least-privilege GITHUB_TOKEN permissions
 permissions:
   contents: read
 
-# Cancel superseded runs to avoid redundant compute
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   verify:
-    name: Static Analysis, Kernel RLS & 3-Tier Suite (Zero-Cost Public Runner)
+    name: Static Analysis, Design-Partner IaC & 3-Tier Suite (Zero-Cost Public Runner)
     # Hard $0.00 cost guard: ONLY executes when repository is Public (unlimited free GitHub-hosted Linux tier)
     if: github.event.repository.private == false
     runs-on: ubuntu-latest
@@ -47,7 +45,7 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Set up Helm & Terraform
+      - name: Set up Helm
         uses: azure/setup-helm@v4
 
       - name: Set up Terraform
@@ -60,31 +58,35 @@ jobs:
           python -m venv .venv
           .venv/bin/pip install --upgrade pip
           .venv/bin/pip install -e ".[dev]"
-          npm install --no-save typescript@latest
+          npm --prefix apps/admin_portal ci
 
       - name: Strict Python Typecheck (mypy --strict)
-        run: PYTHONPATH=packages:services:. .venv/bin/mypy --strict packages services enterprise_twin tests
+        run: PYTHONPATH=packages:services:enterprise:. .venv/bin/mypy --strict packages services enterprise enterprise_twin benchmarks scripts tests
 
       - name: Strict TypeScript Typecheck & SDK Suite
         run: |
-          ./node_modules/.bin/tsc --noEmit -p apps/admin_portal/tsconfig.json
+          ./apps/admin_portal/node_modules/.bin/tsc --noEmit -p apps/admin_portal/tsconfig.json
           node --experimental-strip-types apps/admin_portal/src/verify_portal.ts
 
       - name: Lint & Security Audit (ruff + Bandit S rules)
-        run: .venv/bin/ruff check packages services enterprise_twin tests
+        run: .venv/bin/ruff check packages services enterprise enterprise_twin benchmarks scripts tests
 
-      - name: Helm Chart & Zero-Egress Terraform Validation
+      - name: Helm Chart & Multi-Cloud / Design-Partner Terraform Validation
         run: |
           helm lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml
           helm lint --strict deploy/helm/aegis -f deploy/helm/aegis/values-demo.yaml
           helm lint --strict deploy/helm/aegis -f deploy/helm/aegis/values-prod-airgap.yaml
+          helm lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-design-partner.yaml
           terraform -chdir=deploy/terraform/aws_airgap_vpc init -backend=false -input=false
           terraform -chdir=deploy/terraform/aws_airgap_vpc validate
           terraform -chdir=deploy/terraform/azure_gov_enclave init -backend=false -input=false
           terraform -chdir=deploy/terraform/azure_gov_enclave validate
+          terraform -chdir=deploy/terraform/design_partner_aws_vpc init -backend=false -input=false
+          terraform -chdir=deploy/terraform/design_partner_aws_vpc validate
 
-      - name: Run 3-Tier Unit, Integration & System Suite (>=95% Coverage Gate)
+      - name: Verify Design-Partner 8-Service Production Boot & Run 3-Tier Suite (>=95% Coverage)
         run: |
-          PYTHONPATH=packages:services:. .venv/bin/python -m pytest -v \
-            --cov=packages --cov=services --cov=enterprise_twin \
+          PYTHONPATH=packages:services:enterprise:. .venv/bin/python -m scripts.verify_design_partner_vpc
+          PYTHONPATH=packages:services:enterprise:. .venv/bin/python -m pytest -v \
+            --cov=packages --cov=services --cov=enterprise --cov=enterprise_twin \
             --cov-report=term-missing --cov-fail-under=95 tests

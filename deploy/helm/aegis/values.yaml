@@ -85,3 +85,14 @@ platformServices:
     port: 8092
     replicas: 2
     digest: sha256:1212121212121212121212121212121212121212121212121212121212121212
+
+gpuInference:
+  enabled: false
+  replicas: 1
+  gpusPerPod: 1
+  acceleratorLabel: nvidia-l4
+  weightsStorageGi: 64Gi
+  modelSubpath: Qwen2.5-8B-Instruct-AWQ
+  image:
+    repository: vllm-openai
+    digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc

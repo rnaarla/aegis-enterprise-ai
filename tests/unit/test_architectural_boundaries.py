@@ -49,8 +49,8 @@ def _imported_top_level_modules(py_path: Path) -> set[str]:
 
 
 def test_aegis_core_has_zero_outward_dependencies() -> None:
-    """Innermost Hexagonal Kernel (`packages/aegis_core`) must never import services or twin."""
-    forbidden = DOMAIN_SERVICES | {"runtime_host", "services", "enterprise_twin"}
+    """Innermost Hexagonal Kernel (`packages/aegis_core`) must never import services, twin, or enterprise."""
+    forbidden = DOMAIN_SERVICES | {"runtime_host", "services", "enterprise_twin", "aegis_enterprise"}
     violations: list[str] = []
     for py_file in sorted((REPO_ROOT / "packages" / "aegis_core").rglob("*.py")):
         bad = _imported_top_level_modules(py_file) & forbidden
@@ -59,16 +59,27 @@ def test_aegis_core_has_zero_outward_dependencies() -> None:
     assert violations == [], f"Outward kernel dependency violation: {violations}"
 
 
-def test_domain_services_never_import_enterprise_twin_or_runtime_host() -> None:
-    """All 12 domain services must remain 100% decoupled from `enterprise_twin` and `runtime_host`."""
-    forbidden = {"enterprise_twin", "runtime_host"}
+def test_domain_services_never_import_enterprise_twin_runtime_host_or_commercial_tier() -> None:
+    """All 12 Apache-2.0 domain services must remain 100% decoupled from outer & commercial rings."""
+    forbidden = {"enterprise_twin", "runtime_host", "aegis_enterprise"}
     violations: list[str] = []
     for svc in sorted(DOMAIN_SERVICES):
         for py_file in sorted((REPO_ROOT / "services" / svc).rglob("*.py")):
             bad = _imported_top_level_modules(py_file) & forbidden
             if bad:
                 violations.append(f"{py_file.relative_to(REPO_ROOT)} -> {sorted(bad)}")
-    assert violations == [], f"Domain service coupled to outer ring: {violations}"
+    assert violations == [], f"Domain service coupled to outer/commercial ring: {violations}"
+
+
+def test_commercial_enterprise_tier_points_strictly_inward_to_aegis_core() -> None:
+    """`enterprise/aegis_enterprise` must program strictly to `aegis_core` ports, never `enterprise_twin`."""
+    forbidden = DOMAIN_SERVICES | {"runtime_host", "enterprise_twin"}
+    violations: list[str] = []
+    for py_file in sorted((REPO_ROOT / "enterprise" / "aegis_enterprise").rglob("*.py")):
+        bad = _imported_top_level_modules(py_file) & forbidden
+        if bad:
+            violations.append(f"{py_file.relative_to(REPO_ROOT)} -> {sorted(bad)}")
+    assert violations == [], f"Enterprise tier coupled to concrete services/twin: {violations}"
 
 
 def test_peer_services_program_to_aegis_core_ports_not_concrete_implementations() -> None:

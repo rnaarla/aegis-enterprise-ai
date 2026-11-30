@@ -140,8 +140,31 @@ async def test_broker_http_endpoints_and_agent_killswitch() -> None:
         assert intro_before.json()["active"] is True
 
         # Trigger emergency agent killswitch revoking ALL active tokens for meridian-ma-copilot
+        admin_oidc = idp.issue_oidc_token_for_persona("david.kim")
+        admin_ex = await client.post(
+            "/v1/oauth/token",
+            json={
+                "subject_token": admin_oidc,
+                "subject_token_type": "urn:ietf:params:oauth:token-type:access_token",
+                "agent_id": "meridian-admin-console",
+                "requested_scopes": ["admin:control_plane"],
+            },
+        )
+        admin_jwt = admin_ex.json()["access_token"]
+        assert (
+            await client.post(
+                "/v1/oauth/revoke",
+                json={
+                    "mode": "agent_killswitch",
+                    "tenant_id": "meridian-fin",
+                    "agent_id": "meridian-ma-copilot",
+                    "reason": "unauth_attempt",
+                },
+            )
+        ).status_code == 401
         kill_r = await client.post(
             "/v1/oauth/revoke",
+            headers={"Authorization": f"Bearer {admin_jwt}"},
             json={
                 "mode": "agent_killswitch",
                 "tenant_id": "meridian-fin",

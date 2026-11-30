@@ -1,0 +1,29 @@
+# Single-Tenant Design-Partner AWS Private VPC Profile (EKS + NVIDIA L4 GPU + RDS RLS + Redis)
+global:
+  environment: design-partner-prod
+  airGapped: true
+  tenantId: partner-alpha
+  imageRegistry: 123456789012.dkr.ecr.us-east-1.amazonaws.com/aegis
+
+enterpriseTwin:
+  enabled: false
+
+networkPolicy:
+  enabled: true
+  denyAllPublicEgress: true
+  allowedInternalCidrs:
+    - 10.240.0.0/16
+
+gpuInference:
+  enabled: true
+  replicas: 1
+  gpusPerPod: 1
+  acceleratorLabel: nvidia-l4
+
+ssoBroker:
+  replicas: 2
+  oidcIssuerUrl: https://auth.partner-alpha.internal
+
+secureRag:
+  replicas: 2
+  offlineEmbeddings: true

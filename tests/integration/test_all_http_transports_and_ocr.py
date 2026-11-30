@@ -322,11 +322,14 @@ async def test_integration_mcp_triage_finops_and_control_plane_http_apps() -> No
 
     # 3. FinOps HTTP App + Admin Control Plane Traces & FinOps views
     finops = FinOpsTelemetryEngine()
-    finops_app = create_finops_app(finops)
+    finops_app = create_finops_app(finops, broker)
     async with AsyncClient(transport=ASGITransport(app=finops_app), base_url="http://fin") as f_cli:
         assert (await f_cli.get("/healthz")).status_code == 200
+        assert (await f_cli.get("/v1/finops/roi/meridian-fin")).status_code == 401
+        assert (await f_cli.get("/v1/finops/roi/rival-tenant", headers=p_hdr)).status_code == 403
         ev_r = await f_cli.post(
             "/v1/finops/events",
+            headers=p_hdr,
             json={
                 "event_id": "ev-http-1",
                 "trace_id": "tr-http-1",
@@ -342,7 +345,7 @@ async def test_integration_mcp_triage_finops_and_control_plane_http_apps() -> No
             },
         )
         assert ev_r.status_code == 200
-        roi_r = await f_cli.get("/v1/finops/roi/meridian-fin")
+        roi_r = await f_cli.get("/v1/finops/roi/meridian-fin", headers=p_hdr)
         assert roi_r.status_code == 200
         assert roi_r.json()[0]["cost_center"] == "FINANCE_OPS"
 

@@ -14,31 +14,65 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name }}
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: {{ .Values.ssoBroker.port | quote }}
       labels:
         app.kubernetes.io/name: sso-delegation-broker
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/part-of: aegis-platform
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: sso-broker
+        - name: sso-delegation-broker
           image: "{{ .Values.global.imageRegistry }}/{{ .Values.ssoBroker.image.repository }}@{{ .Values.ssoBroker.image.digest }}"
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: {{ .Values.ssoBroker.port }}
           env:
-            - name: AEGIS_OIDC_ISSUER
+            - name: AEGIS_SERVICE_NAME
+              value: "sso-delegation-broker"
+            - name: AEGIS_TENANT_ID
+              value: {{ .Values.global.tenantId | quote }}
+            - name: AEGIS_DEMO_TWIN_ENABLED
+              value: {{ ternary "true" "false" .Values.enterpriseTwin.enabled | quote }}
+            - name: AEGIS_ISSUER_URL
               value: {{ .Values.ssoBroker.oidcIssuerUrl | quote }}
-            - name: AEGIS_MAX_TTL_SECONDS
+            - name: AEGIS_MAX_TOKEN_TTL_SECONDS
               value: {{ .Values.ssoBroker.maxTokenTtlSeconds | quote }}
             - name: HF_HUB_OFFLINE
               value: "1"
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            failureThreshold: 15
+            periodSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+          lifecycle:
+            preStop:
+              httpGet:
+                path: /v1/ops/drain
+                port: http
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

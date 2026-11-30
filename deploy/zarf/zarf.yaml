@@ -1,8 +1,8 @@
 kind: ZarfPackageConfig
 metadata:
   name: aegis-enterprise-ai-airgap
-  description: "Zero-Egress Disconnected Bundle: Aegis Control Plane, RLS Vector Store, and Quantized LLM Weights"
-  version: 0.1.0
+  description: "Zero-Egress Disconnected Bundle: 8 Aegis Services, RLS Vector Store, Redis & Quantized vLLM"
+  version: 0.2.0
   architecture: amd64
 
 components:
@@ -11,13 +11,19 @@ components:
     charts:
       - name: aegis
         namespace: aegis-system
-        version: 0.1.0
+        version: 0.2.0
         localPath: ../helm/aegis
         valuesFiles:
           - ../helm/aegis/values-prod-airgap.yaml
     images:
       - registry.internal.meridian.fin/aegis/sso-delegation-broker@sha256:1111111111111111111111111111111111111111111111111111111111111111
       - registry.internal.meridian.fin/aegis/secure-rag-engine@sha256:2222222222222222222222222222222222222222222222222222222222222222
-      - pgvector/pgvector:pg17
-      - redis:7.4-alpine
-      - vllm/vllm-openai:v0.7.2
+      - registry.internal.meridian.fin/aegis/mcp-erp-bridge@sha256:5555555555555555555555555555555555555555555555555555555555555555
+      - registry.internal.meridian.fin/aegis/pii-unmasking-proxy@sha256:6666666666666666666666666666666666666666666666666666666666666666
+      - registry.internal.meridian.fin/aegis/temporal-approval-gate@sha256:7777777777777777777777777777777777777777777777777777777777777777
+      - registry.internal.meridian.fin/aegis/edge-triage-router@sha256:8888888888888888888888888888888888888888888888888888888888888888
+      - registry.internal.meridian.fin/aegis/finops-telemetry@sha256:9999999999999999999999999999999999999999999999999999999999999999
+      - registry.internal.meridian.fin/aegis/admin-control-plane@sha256:1212121212121212121212121212121212121212121212121212121212121212
+      - pgvector/pgvector:pg17@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      - redis:7.4-alpine@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      - vllm/vllm-openai:v0.7.2@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc

@@ -8,11 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from aegis_core.http_middleware import install_aegis_http_layer
+from aegis_core.http_middleware import install_aegis_http_layer, require_bearer_token
+from aegis_core.ports import DelegationPolicyError, TokenVerifierPort
 from aegis_core.sli_metrics import GLOBAL_SLI_REGISTRY, SLIRegistry
 from finops_telemetry.budget_governor import (
     AtomicBudgetGovernor,
@@ -333,22 +334,47 @@ class BudgetCheckRequest(BaseModel):
     is_critical_override: bool = False
 
 
-def create_finops_app(engine: FinOpsTelemetryEngine) -> FastAPI:
+def _enforce_tenant_match(caller_tenant: str, target_tenant: str) -> None:
+    if caller_tenant != target_tenant:
+        raise DelegationPolicyError(
+            "cross_tenant_denied",
+            f"Token for tenant {caller_tenant!r} cannot access FinOps data for {target_tenant!r}",
+            status_code=403,
+        )
+
+
+def create_finops_app(engine: FinOpsTelemetryEngine, broker: TokenVerifierPort) -> FastAPI:
+    """Authenticated multi-tenant FinOps & ROI API enforcing RFC 8693 JWT & tenant isolation."""
     app = FastAPI(title="Aegis Department FinOps & ROI Telemetry API", version="0.3.0")
     install_aegis_http_layer(app, service_name="finops-telemetry")
 
     @app.post("/v1/finops/events")
-    def ingest_event(ev: GenAITelemetryEvent) -> dict[str, float | str]:
+    def ingest_event(
+        ev: GenAITelemetryEvent,
+        token: str = Depends(require_bearer_token),
+    ) -> dict[str, float | str]:
+        claims = broker.verify_and_check_revocation(token)
+        _enforce_tenant_match(claims.tenant_id, ev.tenant_id)
         cost = engine.record_event(ev)
         return {"event_id": ev.event_id, "attributed_cost_usd": cost}
 
     @app.post("/v1/finops/budgets")
-    def set_budget(req: SetBudgetRequest) -> dict[str, Any]:
+    def set_budget(
+        req: SetBudgetRequest,
+        token: str = Depends(require_bearer_token),
+    ) -> dict[str, Any]:
+        claims = broker.verify_and_check_revocation(token, required_scope="admin:control_plane")
+        _enforce_tenant_match(claims.tenant_id, req.tenant_id)
         engine.configure_budget(req.tenant_id, req.cost_center, req.monthly_cap_usd)
         return {"status": "configured", "monthly_cap_usd": req.monthly_cap_usd}
 
     @app.post("/v1/finops/budgets/evaluate", response_model=None)
-    def check_budget(req: BudgetCheckRequest) -> dict[str, Any] | JSONResponse:
+    def check_budget(
+        req: BudgetCheckRequest,
+        token: str = Depends(require_bearer_token),
+    ) -> dict[str, Any] | JSONResponse:
+        claims = broker.verify_and_check_revocation(token)
+        _enforce_tenant_match(claims.tenant_id, req.tenant_id)
         res = engine.evaluate_budget_gate(
             tenant_id=req.tenant_id,
             cost_center=req.cost_center,
@@ -369,11 +395,21 @@ def create_finops_app(engine: FinOpsTelemetryEngine) -> FastAPI:
         )
 
     @app.get("/v1/finops/roi/{tenant_id}", response_model=list[DepartmentROIReport])
-    def get_roi(tenant_id: str) -> list[DepartmentROIReport]:
+    def get_roi(
+        tenant_id: str,
+        token: str = Depends(require_bearer_token),
+    ) -> list[DepartmentROIReport]:
+        claims = broker.verify_and_check_revocation(token)
+        _enforce_tenant_match(claims.tenant_id, tenant_id)
         return engine.department_roi_reports(tenant_id)
 
     @app.get("/v1/finops/focus-export/{tenant_id}")
-    def get_focus_export(tenant_id: str) -> list[dict[str, str | float | int]]:
+    def get_focus_export(
+        tenant_id: str,
+        token: str = Depends(require_bearer_token),
+    ) -> list[dict[str, str | float | int]]:
+        claims = broker.verify_and_check_revocation(token, required_scope="admin:control_plane")
+        _enforce_tenant_match(claims.tenant_id, tenant_id)
         return engine.export_focus_chargeback(tenant_id)
 
     return app

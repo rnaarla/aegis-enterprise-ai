@@ -126,6 +126,9 @@ class DeterministicPIIProxy:
                     fpe_pan = self._fpe.mask_credit_card_luhn_preserving(
                         digits, session_id=session_id
                     )
+                    self._vault.register_fpe_token(
+                        session_id=session_id, fpe_token=fpe_pan, raw_value=raw_val
+                    )
                     self._sli.inc_counter("aegis_pii_fpe_operations_total", 1.0)
                     return fpe_pan
             return self._vault.mask_entity(
@@ -191,6 +194,24 @@ class DeterministicPIIProxy:
         parsed: dict[str, Any] = json.loads(rehydrated_json)
         return parsed
 
+    def _restore_fpe_tokens_in_text(self, *, session_id: str, text: str) -> tuple[str, list[str]]:
+        restored_fpe: list[str] = []
+        for fpe_tok in self._vault.active_fpe_tokens(session_id=session_id):
+            if fpe_tok in text:
+                raw_pan = self._vault.unmask_fpe_token(session_id=session_id, fpe_token=fpe_tok)
+                if raw_pan is not None:
+                    text = text.replace(fpe_tok, raw_pan)
+                    restored_fpe.append(fpe_tok)
+            else:
+                compact = fpe_tok.replace("-", "")
+                if compact in text:
+                    dec_pan = self._fpe.unmask_credit_card_luhn_preserving(
+                        fpe_tok, session_id=session_id
+                    )
+                    text = text.replace(compact, dec_pan)
+                    restored_fpe.append(fpe_tok)
+        return text, restored_fpe
+
     def complete_sync(
         self,
         *,
@@ -227,6 +248,11 @@ class DeterministicPIIProxy:
             lambda tag: self._vault.unmask_tag(session_id=req.session_id, surrogate_tag=tag)
         )
         restored_output = rehydrator.feed(raw_llm_output) + rehydrator.flush()
+        restored_fpe: list[str] = []
+        if req.format_preserving_fpe:
+            restored_output, restored_fpe = self._restore_fpe_tokens_in_text(
+                session_id=req.session_id, text=restored_output
+            )
 
         rehydrated_tools = [
             {
@@ -238,6 +264,7 @@ class DeterministicPIIProxy:
             for tc in req.tool_calls_to_rehydrate
         ]
 
+        all_restored = sorted(set(rehydrator.unmasked_tags) | set(restored_fpe))
         audit_rec = self._audit.append(
             tenant_id=claims.tenant_id,
             event_type=AuditEventType.PII_UNMASKED,
@@ -247,8 +274,8 @@ class DeterministicPIIProxy:
             decision="ALLOW",
             detail={
                 "session_id": req.session_id,
-                "restored_count": len(rehydrator.unmasked_tags),
-                "restored_tags": sorted(set(rehydrator.unmasked_tags)),
+                "restored_count": len(all_restored),
+                "restored_tags": all_restored,
             },
         )
         resp: dict[str, Any] = {
@@ -264,7 +291,7 @@ class DeterministicPIIProxy:
             ],
             "aegis_pii_receipt": {
                 "masked_pre_inference": sorted(set(masked_tags)),
-                "restored_post_inference": sorted(set(rehydrator.unmasked_tags)),
+                "restored_post_inference": all_restored,
                 "rehydrated_tool_calls": rehydrated_tools,
                 "audit_entry_hash": audit_rec.entry_hash,
             },
@@ -290,12 +317,41 @@ class DeterministicPIIProxy:
         rehydrator = StreamingSurrogateRehydrator(
             lambda tag: self._vault.unmask_tag(session_id=req.session_id, surrogate_tag=tag)
         )
+        fpe_tokens = (
+            self._vault.active_fpe_tokens(session_id=req.session_id)
+            if req.format_preserving_fpe
+            else []
+        )
+        fpe_carry = ""
+        restored_fpe_all: list[str] = []
         rolling_window = ""
 
         for token_delta in self._llm.stream_complete(masked_msgs, req.model):
             rolling_window = (rolling_window + token_delta)[-256:]
             assert_no_surrogate_exfiltration(rolling_window, masked_tags)
             ready_text = rehydrator.feed(token_delta)
+            if fpe_tokens:
+                combined = fpe_carry + ready_text
+                combined, hit_fpe = self._restore_fpe_tokens_in_text(
+                    session_id=req.session_id, text=combined
+                )
+                restored_fpe_all.extend(hit_fpe)
+                # Hold <=18 trailing chars only if they match a prefix of an active FPE token
+                hold = 0
+                for k in range(min(18, len(combined)), 0, -1):
+                    suffix = combined[-k:]
+                    if any(
+                        ft.startswith(suffix) or ft.replace("-", "").startswith(suffix)
+                        for ft in fpe_tokens
+                    ):
+                        hold = k
+                        break
+                if hold > 0:
+                    fpe_carry = combined[-hold:]
+                    ready_text = combined[:-hold]
+                else:
+                    fpe_carry = ""
+                    ready_text = combined
             if ready_text:
                 frame = {
                     "object": "chat.completion.chunk",
@@ -303,7 +359,12 @@ class DeterministicPIIProxy:
                 }
                 yield f"data: {json.dumps(frame)}\n\n"
 
-        tail = rehydrator.flush()
+        tail = fpe_carry + rehydrator.flush()
+        if fpe_tokens and tail:
+            tail, hit_tail = self._restore_fpe_tokens_in_text(
+                session_id=req.session_id, text=tail
+            )
+            restored_fpe_all.extend(hit_tail)
         if tail:
             frame = {
                 "object": "chat.completion.chunk",
@@ -311,6 +372,7 @@ class DeterministicPIIProxy:
             }
             yield f"data: {json.dumps(frame)}\n\n"
 
+        all_sse_restored = sorted(set(rehydrator.unmasked_tags) | set(restored_fpe_all))
         self._audit.append(
             tenant_id=claims.tenant_id,
             event_type=AuditEventType.PII_UNMASKED,
@@ -321,8 +383,8 @@ class DeterministicPIIProxy:
             detail={
                 "session_id": req.session_id,
                 "streaming": True,
-                "restored_count": len(rehydrator.unmasked_tags),
-                "restored_tags": sorted(set(rehydrator.unmasked_tags)),
+                "restored_count": len(all_sse_restored),
+                "restored_tags": all_sse_restored,
             },
         )
         yield "data: [DONE]\n\n"

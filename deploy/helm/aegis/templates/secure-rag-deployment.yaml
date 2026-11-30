@@ -14,31 +14,65 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name }}
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: {{ .Values.secureRag.port | quote }}
       labels:
         app.kubernetes.io/name: secure-rag-engine
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/part-of: aegis-platform
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: secure-rag
+        - name: secure-rag-engine
           image: "{{ .Values.global.imageRegistry }}/{{ .Values.secureRag.image.repository }}@{{ .Values.secureRag.image.digest }}"
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: {{ .Values.secureRag.port }}
           env:
+            - name: AEGIS_SERVICE_NAME
+              value: "secure-rag-engine"
+            - name: AEGIS_TENANT_ID
+              value: {{ .Values.global.tenantId | quote }}
+            - name: AEGIS_DEMO_TWIN_ENABLED
+              value: {{ ternary "true" "false" .Values.enterpriseTwin.enabled | quote }}
             - name: AEGIS_BROKER_JWKS_URL
               value: "http://{{ .Release.Name }}-sso-broker:{{ .Values.ssoBroker.port }}/.well-known/jwks.json"
             - name: HF_HUB_OFFLINE
               value: "1"
             - name: TIKTOKEN_CACHE_DIR
               value: "/opt/aegis/offline-cache"
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            failureThreshold: 15
+            periodSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+          lifecycle:
+            preStop:
+              httpGet:
+                path: /v1/ops/drain
+                port: http
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

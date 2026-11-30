@@ -1,0 +1,20 @@
+AEGIS ENTERPRISE EDITION COMMERCIAL LICENSE
+Copyright (c) 2026 Aegis Enterprise AI Contributors. All Rights Reserved.
+
+SCOPE OF THIS LICENSE:
+This Commercial License governs ONLY the source code, schemas, and files located inside
+the `enterprise/` directory of this repository ("Enterprise Modules"). All files outside
+`enterprise/` remain licensed under the Apache License, Version 2.0 (see root `LICENSE`).
+
+TERMS:
+1. Evaluation & Non-Production Testing: You may inspect, compile, and execute the
+   Enterprise Modules solely for internal non-production evaluation, security auditing,
+   and Continuous Integration testing for up to thirty (30) days.
+2. Production & Commercial Use: Any production deployment, customer-facing execution,
+   managed-service hosting, or commercial redistribution of the Enterprise Modules
+   requires a valid, cryptographically signed Aegis Enterprise Subscription Agreement
+   and active `aegis-entitlement+jwt` license key.
+3. Restrictions: You may not remove or bypass `EnterpriseLicenseVerifier` cryptographic
+   entitlement checks in `enterprise/` for production use, nor re-license `enterprise/`
+   files under open-source terms without written authorization from the copyright holder.
+4. No Warranty: THE ENTERPRISE MODULES ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.

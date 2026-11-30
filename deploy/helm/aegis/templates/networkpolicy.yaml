@@ -19,14 +19,16 @@ spec:
             matchLabels:
               app.kubernetes.io/part-of: aegis-platform
   egress:
-    # Allow internal Kubernetes CoreDNS resolution only
+    # Allow internal Kubernetes CoreDNS resolution strictly in kube-system
     - ports:
         - protocol: UDP
           port: 53
         - protocol: TCP
           port: 53
       to:
-        - namespaceSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
     # Allow pod-to-pod and PrivateLink VPC CIDR traffic ONLY (0.0.0.0/0 dropped)
     - to:
         - podSelector:

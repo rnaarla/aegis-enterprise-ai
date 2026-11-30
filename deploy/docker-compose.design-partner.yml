@@ -1,0 +1,60 @@
+# Single-Tenant Design-Partner Enclave Compose Topology (Production Mode: Twin Disabled)
+services:
+  postgres-rls:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aegis_migrator
+      POSTGRES_PASSWORD: ${AEGIS_DB_PASSWORD:?AEGIS_DB_PASSWORD required}
+      POSTGRES_DB: aegis
+    volumes:
+      - ./../services/secure_rag_engine/sql/001_rls_schema.sql:/docker-entrypoint-initdb.d/001_rls_schema.sql:ro
+    networks:
+      - aegis-enclave-net
+
+  redis-revocation:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    networks:
+      - aegis-enclave-net
+
+  sso-delegation-broker:
+    build:
+      context: ..
+      dockerfile: deploy/docker/Dockerfile
+      args:
+        AEGIS_SERVICE_NAME: sso-delegation-broker
+    environment: &aegis-prod-env
+      AEGIS_ENVIRONMENT: production
+      AEGIS_DEMO_TWIN_ENABLED: "false"
+      AEGIS_TENANT_ID: ${AEGIS_TENANT_ID:-partner-alpha}
+      AEGIS_POSTGRES_DSN: postgresql://aegis_migrator:${AEGIS_DB_PASSWORD}@postgres-rls:5432/aegis
+      AEGIS_REDIS_URL: redis://redis-revocation:6379/0
+      AEGIS_UPSTREAM_OIDC_ISSUER: ${AEGIS_UPSTREAM_OIDC_ISSUER:?oidc issuer required}
+      AEGIS_UPSTREAM_OIDC_JWKS_URL: ${AEGIS_UPSTREAM_OIDC_JWKS_URL:?oidc jwks url required}
+      AEGIS_SAP_SOAP_ENDPOINT_URL: ${AEGIS_SAP_SOAP_ENDPOINT_URL:-https://sap-qas.partner.internal/sap/bc/srt/rfc}
+    depends_on:
+      - postgres-rls
+      - redis-revocation
+    networks:
+      - aegis-enclave-net
+
+  secure-rag-engine:
+    build:
+      context: ..
+      dockerfile: deploy/docker/Dockerfile
+      args:
+        AEGIS_SERVICE_NAME: secure-rag-engine
+    environment:
+      <<: *aegis-prod-env
+      AEGIS_SERVICE_NAME: secure-rag-engine
+    depends_on:
+      - sso-delegation-broker
+    networks:
+      - aegis-enclave-net
+
+networks:
+  aegis-enclave-net:
+    driver: bridge
+    internal: true

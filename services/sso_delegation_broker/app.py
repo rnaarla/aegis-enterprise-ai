@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import FastAPI, Header, Request
+from fastapi import Depends, FastAPI, Header, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from aegis_core.http_middleware import install_aegis_http_layer
+from aegis_core.http_middleware import install_aegis_http_layer, require_bearer_token
 from aegis_core.models import AuthorizationDetail, TokenExchangeRequest, TokenExchangeResponse
-from aegis_core.ports import AuditLedgerPort
+from aegis_core.ports import AuditLedgerPort, DelegationPolicyError
 from sso_delegation_broker.broker import SSODelegationBroker
 
 
@@ -94,8 +94,11 @@ def create_broker_app(broker: SSODelegationBroker, audit_ledger: AuditLedgerPort
         return broker.ingest_ssf_security_event(req.set_jwt)
 
     @app.post("/v1/keys/rotate")
-    def rotate_keys(tenant_id: str = "meridian-fin") -> dict[str, Any]:
-        new_kid = broker.rotate_signing_key(tenant_id=tenant_id)
+    def rotate_keys(
+        token: str = Depends(require_bearer_token),
+    ) -> dict[str, Any]:
+        claims = broker.verify_and_check_revocation(token, required_scope="admin:control_plane")
+        new_kid = broker.rotate_signing_key(tenant_id=claims.tenant_id)
         return {
             "status": "rotated",
             "active_kid": new_kid,
@@ -107,8 +110,18 @@ def create_broker_app(broker: SSODelegationBroker, audit_ledger: AuditLedgerPort
         return broker.introspect_token(req.token)
 
     @app.post("/v1/oauth/revoke", response_model=None)
-    def revoke(req: RevokeRequest) -> dict[str, Any] | JSONResponse:
+    def revoke(
+        req: RevokeRequest,
+        token: str = Depends(require_bearer_token),
+    ) -> dict[str, Any] | JSONResponse:
         if req.mode == "agent_killswitch":
+            claims = broker.verify_and_check_revocation(token, required_scope="admin:control_plane")
+            if claims.tenant_id != req.tenant_id:
+                raise DelegationPolicyError(
+                    "cross_tenant_denied",
+                    "Cannot trigger agent killswitch across tenants",
+                    status_code=403,
+                )
             count, entry_hash = broker.killswitch_agent(
                 tenant_id=req.tenant_id,
                 agent_id=req.agent_id,
@@ -119,6 +132,15 @@ def create_broker_app(broker: SSODelegationBroker, audit_ledger: AuditLedgerPort
             return JSONResponse(
                 status_code=400,
                 content={"error": "invalid_request", "error_description": "jti required"},
+            )
+        claims = broker.verify_and_check_revocation(token)
+        is_admin = "admin:control_plane" in claims.scopes and claims.tenant_id == req.tenant_id
+        is_self = claims.jti == req.jti and claims.tenant_id == req.tenant_id
+        if not (is_admin or is_self):
+            raise DelegationPolicyError(
+                "insufficient_scope",
+                "Revoking third-party JTIs requires admin:control_plane scope within the same tenant",
+                status_code=403,
             )
         entry_hash = broker.revoke_token_by_jti(
             jti=req.jti,

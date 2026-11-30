@@ -316,7 +316,21 @@ def test_all_v2_http_transports_bootstrap_metrics_drain_quorum_and_governance(
         },
     )
     assert sub_resp.status_code == 200 and sub_resp.json()["delegation_depth"] == 2
-    assert broker_client.post("/v1/keys/rotate").status_code == 200
+    admin_rotate_tok = broker.exchange_token(
+        TokenExchangeRequest(
+            subject_token=idp.issue_oidc_token_for_persona("david.kim"),
+            subject_token_type="urn:ietf:params:oauth:token-type:access_token",
+            agent_id="meridian-admin-console",
+            requested_scopes=["admin:control_plane"],
+        )
+    ).access_token
+    assert broker_client.post("/v1/keys/rotate").status_code == 401
+    assert (
+        broker_client.post(
+            "/v1/keys/rotate", headers={"Authorization": f"Bearer {admin_rotate_tok}"}
+        ).status_code
+        == 200
+    )
 
     # 3. PII Proxy HTTP: Feistel FPE + Tool Call Rehydration + Exfiltration 422 Block
     vault = EnvelopeEncryptedPIIVault()
@@ -513,28 +527,7 @@ def test_all_v2_http_transports_bootstrap_metrics_drain_quorum_and_governance(
     assert tr_resp.json()["route_target"] == "LOCAL_AWQ_8B_ENCLAVE"
 
     finops = FinOpsTelemetryEngine()
-    finops_client = TestClient(create_finops_app(finops))
-    assert (
-        finops_client.post(
-            "/v1/finops/budgets",
-            json={"tenant_id": "meridian-fin", "cost_center": "CORP_DEV", "monthly_cap_usd": 10.0},
-        ).status_code
-        == 200
-    )
-    assert (
-        finops_client.post(
-            "/v1/finops/budgets/evaluate",
-            json={
-                "tenant_id": "meridian-fin",
-                "cost_center": "CORP_DEV",
-                "requested_model_id": "gpt-5-enterprise",
-                "estimated_cost_usd": 25.0,
-            },
-        ).status_code
-        == 429
-    )
-    assert finops_client.get("/v1/finops/focus-export/meridian-fin").status_code == 200
-
+    finops_client = TestClient(create_finops_app(finops, broker))
     cp_svc = ControlPlaneService(
         broker=broker,
         replay_harness=ShadowReplayHarness(),
@@ -552,6 +545,38 @@ def test_all_v2_http_transports_bootstrap_metrics_drain_quorum_and_governance(
             requested_scopes=["admin:control_plane", "admin:prompts:write", "admin:traces:read"],
         )
     ).access_token
+    assert finops_client.post(
+        "/v1/finops/budgets",
+        json={"tenant_id": "meridian-fin", "cost_center": "CORP_DEV", "monthly_cap_usd": 10.0},
+    ).status_code == 401
+    assert (
+        finops_client.post(
+            "/v1/finops/budgets",
+            headers={"Authorization": f"Bearer {admin_tok}"},
+            json={"tenant_id": "meridian-fin", "cost_center": "CORP_DEV", "monthly_cap_usd": 10.0},
+        ).status_code
+        == 200
+    )
+    assert (
+        finops_client.post(
+            "/v1/finops/budgets/evaluate",
+            headers={"Authorization": f"Bearer {elena_plain}"},
+            json={
+                "tenant_id": "meridian-fin",
+                "cost_center": "CORP_DEV",
+                "requested_model_id": "gpt-5-enterprise",
+                "estimated_cost_usd": 25.0,
+            },
+        ).status_code
+        == 429
+    )
+    assert (
+        finops_client.get(
+            "/v1/finops/focus-export/meridian-fin",
+            headers={"Authorization": f"Bearer {admin_tok}"},
+        ).status_code
+        == 200
+    )
 
     assert cp_client.get("/ui").status_code == 200
     draft_r = cp_client.post(

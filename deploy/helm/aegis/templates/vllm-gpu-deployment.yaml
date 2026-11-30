@@ -1,0 +1,125 @@
+{{- if .Values.gpuInference.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-vllm-weights-pvc
+  labels:
+    app.kubernetes.io/name: vllm-awq-enclave
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: aegis-platform
+spec:
+  accessModes:
+    - ReadOnlyMany
+  resources:
+    requests:
+      storage: {{ .Values.gpuInference.weightsStorageGi | default "64Gi" }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-vllm-awq-enclave
+  labels:
+    app.kubernetes.io/name: vllm-awq-enclave
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: aegis-platform
+spec:
+  replicas: {{ .Values.gpuInference.replicas | default 1 }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vllm-awq-enclave
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vllm-awq-enclave
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/part-of: aegis-platform
+    spec:
+      automountServiceAccountToken: false
+      runtimeClassName: nvidia
+      nodeSelector:
+        aegis.io/accelerator: {{ .Values.gpuInference.acceleratorLabel | default "nvidia-l4" | quote }}
+      tolerations:
+        - key: "nvidia.com/gpu"
+          operator: "Equal"
+          value: "present"
+          effect: "NoSchedule"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vllm-openai
+          image: "{{ .Values.global.imageRegistry }}/{{ .Values.gpuInference.image.repository }}@{{ .Values.gpuInference.image.digest }}"
+          imagePullPolicy: IfNotPresent
+          args:
+            - "--model"
+            - "/mnt/models/{{ .Values.gpuInference.modelSubpath }}"
+            - "--quantization"
+            - "awq"
+            - "--max-model-len"
+            - "8192"
+            - "--port"
+            - "8000"
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: HF_HUB_OFFLINE
+              value: "1"
+            - name: TRANSFORMERS_OFFLINE
+              value: "1"
+          volumeMounts:
+            - name: weights-vol
+              mountPath: /mnt/models
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "4"
+              memory: 16Gi
+              nvidia.com/gpu: {{ .Values.gpuInference.gpusPerPod | default 1 }}
+            limits:
+              cpu: "8"
+              memory: 24Gi
+              nvidia.com/gpu: {{ .Values.gpuInference.gpusPerPod | default 1 }}
+      volumes:
+        - name: weights-vol
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-vllm-weights-pvc
+            readOnly: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-vllm-awq-enclave
+  labels:
+    app.kubernetes.io/name: vllm-awq-enclave
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: vllm-awq-enclave
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+{{- end }}

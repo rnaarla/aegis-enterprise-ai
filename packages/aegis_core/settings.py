@@ -16,6 +16,7 @@ class AegisServiceSettings(BaseSettings):
     )
 
     environment: str = Field(default="production", min_length=2)
+    demo_twin_enabled: bool = Field(default=True)
     tenant_id: str = Field(default="meridian-fin", min_length=2)
     issuer_url: str = Field(default="https://auth.aegis.meridian.fin")
     audience: str = Field(default="aegis-data-plane")
@@ -24,3 +25,17 @@ class AegisServiceSettings(BaseSettings):
     db_statement_timeout_ms: int = Field(default=2_000, ge=100, le=60_000)
     circuit_failure_threshold: int = Field(default=5, ge=1, le=100)
     circuit_recovery_seconds: float = Field(default=15.0, gt=0.0)
+
+    # Production external infrastructure bindings (mandatory when demo_twin_enabled=False)
+    postgres_dsn: str | None = Field(default=None)
+    redis_url: str | None = Field(default=None)
+    upstream_oidc_issuer: str | None = Field(default=None)
+    upstream_oidc_jwks_url: str | None = Field(default=None)
+    sap_soap_endpoint_url: str | None = Field(default=None)
+    vllm_base_url: str | None = Field(default=None)
+    otlp_http_endpoint: str | None = Field(default=None)
+    telemetry_max_ring_spans: int = Field(default=4_096, ge=16, le=1_000_000)
+
+    # Optional offline ES256 Enterprise Edition entitlement credentials
+    enterprise_license_jwt: str | None = Field(default=None)
+    enterprise_public_key_pem: str | None = Field(default=None)

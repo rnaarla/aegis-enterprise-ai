@@ -1,0 +1,78 @@
+{
+  "generated_at_utc": "2026-11-30T17:44:42Z",
+  "environment": {
+    "os": "Darwin 25.6.0",
+    "arch": "arm64",
+    "python_version": "3.14.6",
+    "logical_cpus": 14,
+    "dataset": "Meridian Synthetic Reference Corpus & 500-Ticket Suite (Single-Host)"
+  },
+  "results": [
+    {
+      "workload": "rfc8693_es256_dpop_token_exchange",
+      "iterations": 120,
+      "concurrency": 1,
+      "p50_ms": 0.706,
+      "p95_ms": 0.965,
+      "p99_ms": 1.079,
+      "max_ms": 1.343,
+      "ops_per_sec": 1340.8,
+      "peak_heap_kib": 677.1
+    },
+    {
+      "workload": "aho_corasick_2500_feistel_fpe_aes_gcm_roundtrip",
+      "iterations": 200,
+      "concurrency": 1,
+      "p50_ms": 0.408,
+      "p95_ms": 0.593,
+      "p99_ms": 0.696,
+      "max_ms": 0.707,
+      "ops_per_sec": 2295.4,
+      "peak_heap_kib": 929.1
+    },
+    {
+      "workload": "postgres_force_rls_zanzibar_hybrid_rrf",
+      "iterations": 80,
+      "concurrency": 8,
+      "p50_ms": 13.225,
+      "p95_ms": 20.901,
+      "p99_ms": 24.714,
+      "max_ms": 24.714,
+      "ops_per_sec": 554.6,
+      "peak_heap_kib": 696.1
+    },
+    {
+      "workload": "aimd_congestion_fast_shed_check",
+      "iterations": 500,
+      "concurrency": 1,
+      "p50_ms": 0.006,
+      "p95_ms": 0.007,
+      "p99_ms": 0.013,
+      "max_ms": 0.032,
+      "ops_per_sec": 158591.7,
+      "peak_heap_kib": 15.1
+    },
+    {
+      "workload": "cobol_cp037_comp3_and_recfm_vb_50rec_batch",
+      "iterations": 100,
+      "concurrency": 1,
+      "p50_ms": 1.905,
+      "p95_ms": 2.034,
+      "p99_ms": 2.083,
+      "max_ms": 2.086,
+      "ops_per_sec": 523.8,
+      "peak_heap_kib": 30.7
+    },
+    {
+      "workload": "shadow_replay_500_tickets_bootstrap_ci99",
+      "iterations": 10,
+      "concurrency": 1,
+      "p50_ms": 2.919,
+      "p95_ms": 3.261,
+      "p99_ms": 3.261,
+      "max_ms": 3.261,
+      "ops_per_sec": 333.2,
+      "peak_heap_kib": 7.1
+    }
+  ]
+}

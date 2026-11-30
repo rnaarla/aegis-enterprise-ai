@@ -59,12 +59,11 @@ class DurableApprovalGate:
         self._quorum_2_threshold = quorum_2_threshold_usd
         self._rp_id = webauthn_rp_id
         self._origin = webauthn_origin
-        self._passkeys_by_sub: dict[str, bytes] = {}
         self._sli = sli_registry or GLOBAL_SLI_REGISTRY
 
     def register_approver_passkey(self, approver_sub: str, public_key_pem: bytes) -> None:
-        """Bind a hardware FIDO2/WebAuthn P-256 passkey to an executive approver identity."""
-        self._passkeys_by_sub[approver_sub] = public_key_pem
+        """Persist a hardware FIDO2/WebAuthn P-256 passkey to WAL SQLite for crash durability."""
+        self._repo.upsert_passkey(approver_sub, public_key_pem)
 
     def submit_high_stakes_po(
         self,
@@ -252,7 +251,7 @@ class DurableApprovalGate:
             )
 
         # Enforce WebAuthn FIDO2 Hardware Passkey Step-Up if registered for this executive
-        registered_pub = self._passkeys_by_sub.get(approver_claims.sub)
+        registered_pub = self._repo.get_passkey(approver_claims.sub)
         if registered_pub is not None:
             if decision.webauthn_assertion is None:
                 raise PermissionError(

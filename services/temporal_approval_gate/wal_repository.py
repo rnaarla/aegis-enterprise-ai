@@ -83,7 +83,38 @@ class WalApprovalRepository:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS durable_approver_passkeys (
+                    approver_sub   TEXT PRIMARY KEY,
+                    public_key_pem BLOB NOT NULL
+                )
+                """
+            )
             conn.commit()
+
+    def upsert_passkey(self, approver_sub: str, public_key_pem: bytes) -> None:
+        """Persist FIDO2/WebAuthn hardware public key in WAL SQLite so registrations survive restarts."""
+        with self._lock, sqlite3.connect(self._db_path) as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO durable_approver_passkeys (approver_sub, public_key_pem)
+                VALUES (?, ?)
+                """,
+                (approver_sub, public_key_pem),
+            )
+            conn.commit()
+
+    def get_passkey(self, approver_sub: str) -> bytes | None:
+        with self._lock, sqlite3.connect(self._db_path) as conn:
+            row = conn.execute(
+                "SELECT public_key_pem FROM durable_approver_passkeys WHERE approver_sub = ?",
+                (approver_sub,),
+            ).fetchone()
+        if row is None:
+            return None
+        val = row[0]
+        return bytes(val) if isinstance(val, (bytes, bytearray, memoryview)) else str(val).encode()
 
     def insert_pending(
         self,

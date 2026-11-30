@@ -125,7 +125,7 @@ async def test_system_6_hop_enterprise_http_journey(pg_rls_dsn: str, tmp_path: P
         SecureRAGEngine(broker=broker, store=store, audit_ledger=audit, telemetry=telemetry)
     )
     gate_app = create_approval_gate_app(gate)
-    finops_app = create_finops_app(finops)
+    finops_app = create_finops_app(finops, broker)
     cp_app = create_admin_control_plane_app(
         ControlPlaneService(
             broker=broker,
@@ -216,8 +216,9 @@ async def test_system_6_hop_enterprise_http_journey(pg_rls_dsn: str, tmp_path: P
         assert exec_r.json()["sap_po_number"] == "4500019201"
 
         # Hop 6: Record FinOps telemetry + IT Admin inspects OTel traces & verifies SHA-256 ledger
-        await f_cli.post(
+        fin_ev_r = await f_cli.post(
             "/v1/finops/events",
+            headers=p_hdr,
             json={
                 "event_id": "ev-sys-68k",
                 "trace_id": "tr-sys-68k",
@@ -233,6 +234,7 @@ async def test_system_6_hop_enterprise_http_journey(pg_rls_dsn: str, tmp_path: P
                 "outcome": "VERIFIED_RESOLVED",
             },
         )
+        assert fin_ev_r.status_code == 200
 
         admin_tok_r = await b_cli.post(
             "/v1/oauth/token",

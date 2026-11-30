@@ -14,6 +14,7 @@ from fastapi import FastAPI, Header, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from aegis_core.crypto import TokenVerificationError
+from aegis_core.edition import EnterpriseLicenseRequiredError
 from aegis_core.ports import DelegationPolicyError
 from aegis_core.sli_metrics import GLOBAL_SLI_REGISTRY, SLIRegistry
 
@@ -143,6 +144,19 @@ def install_aegis_http_layer(
             content={"error": exc.oauth_error, "error_description": exc.description},
         )
 
+    @app.exception_handler(EnterpriseLicenseRequiredError)
+    async def _handle_license_error(
+        _req: Request, exc: EnterpriseLicenseRequiredError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": "enterprise_license_required",
+                "feature": exc.feature,
+                "error_description": exc.message,
+            },
+        )
+
     @app.middleware("http")
     async def _sre_observability_middleware(
         request: Request,
@@ -234,9 +248,10 @@ def install_aegis_http_layer(
             )
         return {"status": "ready", "service": service_name, "dependencies": dep_results}
 
+    @app.get("/v1/ops/drain")
     @app.post("/v1/ops/drain")
     def trigger_graceful_drain() -> dict[str, Any]:
-        """Kubernetes `preStop` lifecycle hook endpoint initiating zero-drop drain."""
+        """Kubernetes `preStop` (`httpGet` GET & admin POST) hook initiating zero-drop drain."""
         lifecycle.begin_drain()
         return {
             "status": "draining",

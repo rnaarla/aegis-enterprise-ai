@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import difflib
+import sqlite3
 import threading
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
@@ -99,6 +101,7 @@ class ControlPlaneService:
         kms_master_key: bytes | None = None,
         worm_signing_key: SigningKeyPair | None = None,
         sli_registry: SLIRegistry | None = None,
+        db_path: Path | None = None,
     ) -> None:
         self._broker = broker
         self._replay = replay_harness
@@ -112,6 +115,7 @@ class ControlPlaneService:
         self.canary = CanaryRolloutController(baseline_version_id="prompt-v1")
         self.dual_control = DualControlGovernanceRegistry()
         self._lock = threading.RLock()
+        self._db_path = db_path
         self._rebac_tuples: list[ReBACTuple] = []
         self._hierarchy_edges: list[ReBACGroupHierarchyEdge] = []
         self._prompts: list[PromptVersionRecord] = [
@@ -126,6 +130,47 @@ class ControlPlaneService:
                 last_shadow_replay=None,
             )
         ]
+        if self._db_path is not None:
+            self._init_and_load_wal(self._db_path)
+
+    def _init_and_load_wal(self, path: Path) -> None:
+        with self._lock, sqlite3.connect(path) as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS cp_prompts (
+                    version_id   TEXT PRIMARY KEY,
+                    version_num  INTEGER NOT NULL,
+                    record_json  TEXT NOT NULL
+                )
+                """
+            )
+            rows = conn.execute(
+                "SELECT record_json FROM cp_prompts ORDER BY version_num ASC"
+            ).fetchall()
+            if rows:
+                self._prompts = [PromptVersionRecord.model_validate_json(str(r[0])) for r in rows]
+                active = next((p for p in self._prompts if p.is_active_production), None)
+                if active is not None:
+                    self.canary.set_baseline(active.version_id)
+            else:
+                for p in self._prompts:
+                    conn.execute(
+                        "INSERT INTO cp_prompts (version_id, version_num, record_json) VALUES (?, ?, ?)",
+                        (p.version_id, p.version_number, p.model_dump_json()),
+                    )
+                conn.commit()
+
+    def _persist_prompts_locked(self) -> None:
+        if self._db_path is None:
+            return
+        with sqlite3.connect(self._db_path) as conn:
+            for p in self._prompts:
+                conn.execute(
+                    "INSERT OR REPLACE INTO cp_prompts (version_id, version_num, record_json) VALUES (?, ?, ?)",
+                    (p.version_id, p.version_number, p.model_dump_json()),
+                )
+            conn.commit()
 
     def create_prompt_draft(
         self,
@@ -160,6 +205,7 @@ class ControlPlaneService:
                 last_shadow_replay=None,
             )
             self._prompts.append(rec)
+            self._persist_prompts_locked()
             return rec
 
     def promote_prompt_version(
@@ -222,6 +268,7 @@ class ControlPlaneService:
                     promoted_record = updated
                 updated_list.append(updated)
             self._prompts = updated_list
+            self._persist_prompts_locked()
 
         self.canary.set_baseline(version_id)
         self._audit.append(
