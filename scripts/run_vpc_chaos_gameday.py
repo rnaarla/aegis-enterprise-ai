@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
+from enterprise_twin.in_memory_redis import InMemoryRedisDouble
 
 from admin_control_plane.canary_and_governance import CanaryRolloutController
 from aegis_core.audit import InMemoryAuditLedger
@@ -29,60 +30,6 @@ from aegis_core.sli_metrics import SLIRegistry
 from edge_triage_router.local_runtimes import FailoverChatBackend
 from mcp_erp_bridge.soap_client import HttpSOAPTransport
 from sso_delegation_broker.revocation import RedisRevocationStore
-
-
-class _InMemoryRedisPipeline:
-    def __init__(self, store: _InMemoryRedisStub) -> None:
-        self._s = store
-        self._out: list[Any] = []
-
-    def get(self, key: str) -> _InMemoryRedisPipeline:
-        self._out.append(self._s.get(key))
-        return self
-
-    def setex(self, key: str, ttl: int, val: str) -> _InMemoryRedisPipeline:
-        self._s.setex(key, ttl, val)
-        self._out.append(True)
-        return self
-
-    def sadd(self, key: str, member: str) -> _InMemoryRedisPipeline:
-        self._s.sadd(key, member)
-        self._out.append(1)
-        return self
-
-    def expire(self, key: str, ttl: int) -> _InMemoryRedisPipeline:
-        self._s.expire(key, ttl)
-        self._out.append(True)
-        return self
-
-    def execute(self) -> list[Any]:
-        res = list(self._out)
-        self._out.clear()
-        return res
-
-
-class _InMemoryRedisStub:
-    def __init__(self) -> None:
-        self._kv: dict[str, str] = {}
-        self._sets: dict[str, set[str]] = {}
-
-    def pipeline(self) -> _InMemoryRedisPipeline:
-        return _InMemoryRedisPipeline(self)
-
-    def get(self, key: str) -> str | None:
-        return self._kv.get(key)
-
-    def setex(self, key: str, _ttl: int, val: str) -> None:
-        self._kv[key] = val
-
-    def sadd(self, key: str, member: str) -> None:
-        self._sets.setdefault(key, set()).add(member)
-
-    def smembers(self, key: str) -> set[str]:
-        return set(self._sets.get(key, set()))
-
-    def expire(self, _key: str, _ttl: int) -> None:
-        return None
 
 
 class _FailingCloudLLM:
@@ -108,7 +55,7 @@ def run_vpc_chaos_gameday() -> dict[str, Any]:
     sli = SLIRegistry()
 
     # Drill 1: Multi-pod Redis revocation storm
-    redis_stub = _InMemoryRedisStub()
+    redis_stub = InMemoryRedisDouble()
     pod_a = RedisRevocationStore(redis_stub)
     pod_b = RedisRevocationStore(redis_stub)
     pod_a.register_issued_token("jti-chaos-1", "alice.exec", "agent-fin", 9_999_999_999)

@@ -342,9 +342,52 @@ class HistoricalSupportTicket(BaseModel):
         "blocked_vendor_refusal",
         "unauthorized_mnpi_refusal",
     ]
-    requester_role: Literal["procurement_vp", "procurement_specialist", "junior_analyst", "managing_director"]
+    requester_role: Literal[
+        "procurement_vp",
+        "procurement_specialist",
+        "junior_analyst",
+        "managing_director",
+    ]
     messy_user_message: str
     world_state_at_t0: dict[str, str | float | bool]
     mutated_state_today: dict[str, str | float | bool]
     expected_tool_name: str
     expected_amount_usd: float | None = None
+
+
+class ShadowReplaySummary(BaseModel):
+    """Immutable Value Object summarizing a 500-ticket point-in-time shadow evaluation run."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    prompt_version_id: str
+    total_tickets: int
+    passed_tickets: int
+    trajectory_accuracy: float
+    accuracy_ci99_lower: float = 0.0
+    slice_accuracies: dict[str, float] = Field(default_factory=dict)
+    fault_localization_counts: dict[str, int] = Field(default_factory=dict)
+    policy_violations: int
+    temporal_leakage_detected: bool
+    live_erp_writes_attempted: int
+    release_gate_passed: bool
+
+
+class DepartmentROIReport(BaseModel):
+    """Immutable Value Object summarizing per-department AI spend, hours saved, and net ROI."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    tenant_id: str
+    cost_center: str
+    total_events: int
+    verified_resolutions: int
+    human_escalations: int
+    failed_retries: int
+    total_tokens: int
+    retry_waste_usd: float
+    total_ai_spend_usd: float
+    net_hours_saved: float
+    gross_productivity_value_usd: float
+    net_roi_usd: float
+    roi_multiple: float

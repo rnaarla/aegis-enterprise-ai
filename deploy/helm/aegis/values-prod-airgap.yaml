@@ -16,7 +16,15 @@ networkPolicy:
 
 ssoBroker:
   replicas: 3
+  maxUnavailable: 1
+  image:
+    repository: sso-delegation-broker
+    digest: sha256:360f28a03e604b0283e02cde6182531ba2f669b2a8b5884f6dd0c959c6341669
 
 secureRag:
   replicas: 3
+  maxUnavailable: 1
   offlineEmbeddings: true
+  image:
+    repository: secure-rag-engine
+    digest: sha256:0d8570390fdc25a486d31df8252d93c96520059466e1670ac66b3a61460900f5

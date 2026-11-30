@@ -1,0 +1,12 @@
+# =============================================================================
+# Air-Gapped AWS Enclave S3 Remote State Backend Configuration (`backend.hcl`)
+# Initialize via internal S3 VPC Endpoint with:
+#   terraform init -backend-config=backend.hcl
+# =============================================================================
+
+bucket       = "aegis-prod-airgap-tfstate-us-east-1"
+key          = "enclaves/aws-airgap-vpc/terraform.tfstate"
+region       = "us-east-1"
+kms_key_id   = "arn:aws:kms:us-east-1:123456789012:alias/aegis-airgap-tfstate-kek"
+encrypt      = true
+use_lockfile = true

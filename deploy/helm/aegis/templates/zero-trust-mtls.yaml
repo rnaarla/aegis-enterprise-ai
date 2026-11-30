@@ -1,11 +1,17 @@
 {{- if .Values.zeroTrustMesh.enabled }}
+{{- $td := .Values.zeroTrustMesh.trustDomain -}}
+{{- $ns := .Release.Namespace -}}
+{{- $rel := .Release.Name -}}
+{{- $igwPrincipal := .Values.zeroTrustMesh.ingressGatewayPrincipal | default (printf "%s/ns/istio-system/sa/istio-ingressgateway-service-account" $td) -}}
+{{- $promPrincipal := .Values.zeroTrustMesh.prometheusPrincipal | default (printf "%s/ns/monitoring/sa/prometheus-k8s" $td) -}}
 apiVersion: security.istio.io/v1
 kind: PeerAuthentication
 metadata:
-  name: {{ .Release.Name }}-strict-mtls
+  name: {{ $rel }}-strict-mtls
   labels:
     app.kubernetes.io/name: aegis
-    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/instance: {{ $rel }}
+    app.kubernetes.io/part-of: aegis-platform
 spec:
   selector:
     matchLabels:
@@ -16,10 +22,31 @@ spec:
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
-  name: {{ .Release.Name }}-spiffe-l7-mesh
+  name: {{ $rel }}-deny-ops-drain
   labels:
     app.kubernetes.io/name: aegis
-    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/instance: {{ $rel }}
+    app.kubernetes.io/part-of: aegis-platform
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: aegis-platform
+  action: DENY
+  rules:
+    - to:
+        - operation:
+            paths:
+              - "/v1/ops/drain"
+              - "/v1/ops/drain/*"
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $rel }}-prometheus-metrics-scrape
+  labels:
+    app.kubernetes.io/name: aegis
+    app.kubernetes.io/instance: {{ $rel }}
+    app.kubernetes.io/part-of: aegis-platform
 spec:
   selector:
     matchLabels:
@@ -29,8 +56,274 @@ spec:
     - from:
         - source:
             principals:
-              - "{{ .Values.zeroTrustMesh.trustDomain }}/ns/{{ .Release.Namespace }}/sa/*"
+              - {{ $promPrincipal | quote }}
+      to:
+        - operation:
+            methods: ["GET"]
+            paths: ["/metrics"]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $rel }}-sso-broker-spiffe-authz
+  labels:
+    app.kubernetes.io/name: sso-delegation-broker
+    app.kubernetes.io/instance: {{ $rel }}
+    app.kubernetes.io/part-of: aegis-platform
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sso-delegation-broker
+      app.kubernetes.io/instance: {{ $rel }}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - {{ $igwPrincipal | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-secure-rag" $td $ns $rel | quote }}
+              {{- range .Values.platformServices }}
+              - {{ printf "%s/ns/%s/sa/%s-%s" $td $ns $rel .name | quote }}
+              {{- end }}
+              {{- if .Values.chaosGameday.enabled }}
+              - {{ printf "%s/ns/%s/sa/%s-gameday-runner" $td $ns $rel | quote }}
+              {{- end }}
+      to:
+        - operation:
+            methods: ["GET", "POST"]
+            notPaths: ["/v1/ops/drain", "/v1/ops/drain/*"]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $rel }}-secure-rag-spiffe-authz
+  labels:
+    app.kubernetes.io/name: secure-rag-engine
+    app.kubernetes.io/instance: {{ $rel }}
+    app.kubernetes.io/part-of: aegis-platform
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: secure-rag-engine
+      app.kubernetes.io/instance: {{ $rel }}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - {{ $igwPrincipal | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-edge-triage-router" $td $ns $rel | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-pii-unmasking-proxy" $td $ns $rel | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-admin-control-plane" $td $ns $rel | quote }}
+              {{- if .Values.chaosGameday.enabled }}
+              - {{ printf "%s/ns/%s/sa/%s-gameday-runner" $td $ns $rel | quote }}
+              {{- end }}
+      to:
+        - operation:
+            methods: ["GET", "POST"]
+            notPaths: ["/v1/ops/drain", "/v1/ops/drain/*"]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $rel }}-edge-triage-router-spiffe-authz
+  labels:
+    app.kubernetes.io/name: edge-triage-router
+    app.kubernetes.io/instance: {{ $rel }}
+    app.kubernetes.io/part-of: aegis-platform
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: edge-triage-router
+      app.kubernetes.io/instance: {{ $rel }}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - {{ $igwPrincipal | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-admin-control-plane" $td $ns $rel | quote }}
+              {{- if .Values.chaosGameday.enabled }}
+              - {{ printf "%s/ns/%s/sa/%s-gameday-runner" $td $ns $rel | quote }}
+              {{- end }}
+      to:
+        - operation:
+            methods: ["GET", "POST"]
+            notPaths: ["/v1/ops/drain", "/v1/ops/drain/*"]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $rel }}-pii-unmasking-proxy-spiffe-authz
+  labels:
+    app.kubernetes.io/name: pii-unmasking-proxy
+    app.kubernetes.io/instance: {{ $rel }}
+    app.kubernetes.io/part-of: aegis-platform
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pii-unmasking-proxy
+      app.kubernetes.io/instance: {{ $rel }}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - {{ printf "%s/ns/%s/sa/%s-edge-triage-router" $td $ns $rel | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-secure-rag" $td $ns $rel | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-admin-control-plane" $td $ns $rel | quote }}
+              {{- if .Values.chaosGameday.enabled }}
+              - {{ printf "%s/ns/%s/sa/%s-gameday-runner" $td $ns $rel | quote }}
+              {{- end }}
+      to:
+        - operation:
+            methods: ["GET", "POST"]
+            notPaths: ["/v1/ops/drain", "/v1/ops/drain/*"]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $rel }}-mcp-erp-bridge-spiffe-authz
+  labels:
+    app.kubernetes.io/name: mcp-erp-bridge
+    app.kubernetes.io/instance: {{ $rel }}
+    app.kubernetes.io/part-of: aegis-platform
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mcp-erp-bridge
+      app.kubernetes.io/instance: {{ $rel }}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - {{ printf "%s/ns/%s/sa/%s-edge-triage-router" $td $ns $rel | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-temporal-approval-gate" $td $ns $rel | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-admin-control-plane" $td $ns $rel | quote }}
+              {{- if .Values.chaosGameday.enabled }}
+              - {{ printf "%s/ns/%s/sa/%s-gameday-runner" $td $ns $rel | quote }}
+              {{- end }}
+      to:
+        - operation:
+            methods: ["GET", "POST"]
+            notPaths: ["/v1/ops/drain", "/v1/ops/drain/*"]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $rel }}-temporal-approval-gate-spiffe-authz
+  labels:
+    app.kubernetes.io/name: temporal-approval-gate
+    app.kubernetes.io/instance: {{ $rel }}
+    app.kubernetes.io/part-of: aegis-platform
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: temporal-approval-gate
+      app.kubernetes.io/instance: {{ $rel }}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - {{ $igwPrincipal | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-mcp-erp-bridge" $td $ns $rel | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-edge-triage-router" $td $ns $rel | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-admin-control-plane" $td $ns $rel | quote }}
+              {{- if .Values.chaosGameday.enabled }}
+              - {{ printf "%s/ns/%s/sa/%s-gameday-runner" $td $ns $rel | quote }}
+              {{- end }}
+      to:
+        - operation:
+            methods: ["GET", "POST"]
+            notPaths: ["/v1/ops/drain", "/v1/ops/drain/*"]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $rel }}-finops-telemetry-spiffe-authz
+  labels:
+    app.kubernetes.io/name: finops-telemetry
+    app.kubernetes.io/instance: {{ $rel }}
+    app.kubernetes.io/part-of: aegis-platform
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: finops-telemetry
+      app.kubernetes.io/instance: {{ $rel }}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - {{ printf "%s/ns/%s/sa/%s-sso-broker" $td $ns $rel | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-secure-rag" $td $ns $rel | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-edge-triage-router" $td $ns $rel | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-pii-unmasking-proxy" $td $ns $rel | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-mcp-erp-bridge" $td $ns $rel | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-temporal-approval-gate" $td $ns $rel | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-admin-control-plane" $td $ns $rel | quote }}
+              {{- if .Values.chaosGameday.enabled }}
+              - {{ printf "%s/ns/%s/sa/%s-gameday-runner" $td $ns $rel | quote }}
+              {{- end }}
+      to:
+        - operation:
+            methods: ["GET", "POST"]
+            notPaths: ["/v1/ops/drain", "/v1/ops/drain/*"]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $rel }}-admin-control-plane-spiffe-authz
+  labels:
+    app.kubernetes.io/name: admin-control-plane
+    app.kubernetes.io/instance: {{ $rel }}
+    app.kubernetes.io/part-of: aegis-platform
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: admin-control-plane
+      app.kubernetes.io/instance: {{ $rel }}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - {{ $igwPrincipal | quote }}
+              {{- if .Values.chaosGameday.enabled }}
+              - {{ printf "%s/ns/%s/sa/%s-gameday-runner" $td $ns $rel | quote }}
+              {{- end }}
       to:
         - operation:
             methods: ["GET", "POST", "PUT", "PATCH", "DELETE"]
+            notPaths: ["/v1/ops/drain", "/v1/ops/drain/*"]
+{{- if .Values.gpuInference.enabled }}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $rel }}-vllm-awq-enclave-spiffe-authz
+  labels:
+    app.kubernetes.io/name: vllm-awq-enclave
+    app.kubernetes.io/instance: {{ $rel }}
+    app.kubernetes.io/part-of: aegis-platform
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vllm-awq-enclave
+      app.kubernetes.io/instance: {{ $rel }}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - {{ printf "%s/ns/%s/sa/%s-pii-unmasking-proxy" $td $ns $rel | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-secure-rag" $td $ns $rel | quote }}
+              - {{ printf "%s/ns/%s/sa/%s-edge-triage-router" $td $ns $rel | quote }}
+      to:
+        - operation:
+            methods: ["GET", "POST"]
+            paths: ["/health", "/v1/models", "/v1/completions", "/v1/chat/completions"]
+{{- end }}
 {{- end }}

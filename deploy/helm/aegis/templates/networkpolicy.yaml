@@ -6,6 +6,7 @@ metadata:
   labels:
     app.kubernetes.io/name: aegis
     app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: aegis-platform
 spec:
   podSelector:
     matchLabels:
@@ -14,12 +15,60 @@ spec:
     - Ingress
     - Egress
   ingress:
+    # 1. Intra-enclave service-to-service traffic on explicit runtime & vLLM ports
     - from:
         - podSelector:
             matchLabels:
               app.kubernetes.io/part-of: aegis-platform
+      ports:
+        - protocol: TCP
+          port: {{ .Values.ssoBroker.port }}
+        - protocol: TCP
+          port: {{ .Values.secureRag.port }}
+        {{- range .Values.platformServices }}
+        - protocol: TCP
+          port: {{ .port }}
+        {{- end }}
+        {{- if .Values.gpuInference.enabled }}
+        - protocol: TCP
+          port: 8000
+        {{- end }}
+    # 2. Ingress Gateway traffic from istio-system to API endpoints (excludes raw vLLM GPU port)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingressGatewayNamespace | default "istio-system" }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.ssoBroker.port }}
+        - protocol: TCP
+          port: {{ .Values.secureRag.port }}
+        {{- range .Values.platformServices }}
+        - protocol: TCP
+          port: {{ .port }}
+        {{- end }}
+    # 3. Prometheus scraping from monitoring namespace on service metrics & Envoy telemetry ports
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoringNamespace | default "monitoring" }}
+      ports:
+        - protocol: TCP
+          port: 15020
+        - protocol: TCP
+          port: {{ .Values.ssoBroker.port }}
+        - protocol: TCP
+          port: {{ .Values.secureRag.port }}
+        {{- range .Values.platformServices }}
+        - protocol: TCP
+          port: {{ .port }}
+        {{- end }}
+        {{- if .Values.gpuInference.enabled }}
+        - protocol: TCP
+          port: 8000
+        {{- end }}
   egress:
-    # Allow internal Kubernetes CoreDNS resolution strictly in kube-system
+    # 1. Allow internal Kubernetes CoreDNS resolution strictly in kube-system
     - ports:
         - protocol: UDP
           port: 53
@@ -29,11 +78,45 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
-    # Allow pod-to-pod and PrivateLink VPC CIDR traffic ONLY (0.0.0.0/0 dropped)
-    - to:
+    # 2. Allow Istio sidecar XDS/SDS mTLS certificate rotation to istiod
+    - ports:
+        - protocol: TCP
+          port: 15012
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingressGatewayNamespace | default "istio-system" }}
+    # 3. Allow intra-enclave pod-to-pod traffic strictly on declared service ports
+    - ports:
+        - protocol: TCP
+          port: {{ .Values.ssoBroker.port }}
+        - protocol: TCP
+          port: {{ .Values.secureRag.port }}
+        {{- range .Values.platformServices }}
+        - protocol: TCP
+          port: {{ .port }}
+        {{- end }}
+        {{- if .Values.gpuInference.enabled }}
+        - protocol: TCP
+          port: 8000
+        {{- end }}
+      to:
         - podSelector:
             matchLabels:
               app.kubernetes.io/part-of: aegis-platform
+    # 4. Allow PrivateLink VPC CIDR egress ONLY on TLS (443), PostgreSQL (5432), and Redis (6379) (0.0.0.0/0 dropped)
+    - ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6379
+        {{- if .Values.enterpriseTwin.enabled }}
+        - protocol: TCP
+          port: 8080
+        {{- end }}
+      to:
       {{- range .Values.networkPolicy.allowedInternalCidrs }}
         - ipBlock:
             cidr: {{ . }}

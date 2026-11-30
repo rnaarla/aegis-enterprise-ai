@@ -1,4 +1,8 @@
 # Single-Tenant Design-Partner Enclave Compose Topology (Production Mode: Twin Disabled)
+# Security Invariant (INF-09):
+#   - `aegis_migrator` owns schema DDL at initdb time only.
+#   - Runtime containers connect exclusively as `aegis_service_user` (`NOSUPERUSER NOBYPASSRLS`)
+#     so PostgreSQL `FORCE ROW LEVEL SECURITY` and WORM `audit_ledger` triggers cannot be bypassed.
 services:
   postgres-rls:
     image: pgvector/pgvector:pg17
@@ -6,11 +10,18 @@ services:
     environment:
       POSTGRES_USER: aegis_migrator
       POSTGRES_PASSWORD: ${AEGIS_DB_PASSWORD:?AEGIS_DB_PASSWORD required}
+      AEGIS_SERVICE_DB_PASSWORD: ${AEGIS_SERVICE_DB_PASSWORD:-${AEGIS_DB_PASSWORD}}
       POSTGRES_DB: aegis
     volumes:
       - ./../services/secure_rag_engine/sql/001_rls_schema.sql:/docker-entrypoint-initdb.d/001_rls_schema.sql:ro
+      - ./docker/init-non-superuser.sql:/docker-entrypoint-initdb.d/002_init_non_superuser.sql:ro
     networks:
       - aegis-enclave-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aegis_migrator -d aegis"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   redis-revocation:
     image: redis:7.4-alpine
@@ -23,20 +34,23 @@ services:
     build:
       context: ..
       dockerfile: deploy/docker/Dockerfile
+      target: prod-runtime
       args:
         AEGIS_SERVICE_NAME: sso-delegation-broker
     environment: &aegis-prod-env
       AEGIS_ENVIRONMENT: production
       AEGIS_DEMO_TWIN_ENABLED: "false"
       AEGIS_TENANT_ID: ${AEGIS_TENANT_ID:-partner-alpha}
-      AEGIS_POSTGRES_DSN: postgresql://aegis_migrator:${AEGIS_DB_PASSWORD}@postgres-rls:5432/aegis
+      AEGIS_POSTGRES_DSN: postgresql://aegis_service_user:${AEGIS_SERVICE_DB_PASSWORD:-${AEGIS_DB_PASSWORD}}@postgres-rls:5432/aegis
       AEGIS_REDIS_URL: redis://redis-revocation:6379/0
       AEGIS_UPSTREAM_OIDC_ISSUER: ${AEGIS_UPSTREAM_OIDC_ISSUER:?oidc issuer required}
       AEGIS_UPSTREAM_OIDC_JWKS_URL: ${AEGIS_UPSTREAM_OIDC_JWKS_URL:?oidc jwks url required}
       AEGIS_SAP_SOAP_ENDPOINT_URL: ${AEGIS_SAP_SOAP_ENDPOINT_URL:-https://sap-qas.partner.internal/sap/bc/srt/rfc}
     depends_on:
-      - postgres-rls
-      - redis-revocation
+      postgres-rls:
+        condition: service_healthy
+      redis-revocation:
+        condition: service_started
     networks:
       - aegis-enclave-net
 
@@ -44,13 +58,17 @@ services:
     build:
       context: ..
       dockerfile: deploy/docker/Dockerfile
+      target: prod-runtime
       args:
         AEGIS_SERVICE_NAME: secure-rag-engine
     environment:
       <<: *aegis-prod-env
       AEGIS_SERVICE_NAME: secure-rag-engine
     depends_on:
-      - sso-delegation-broker
+      postgres-rls:
+        condition: service_healthy
+      sso-delegation-broker:
+        condition: service_started
     networks:
       - aegis-enclave-net
 

@@ -37,6 +37,7 @@ helm-lint:
 	$(HELM) lint --strict deploy/helm/aegis -f deploy/helm/aegis/values-demo.yaml
 	$(HELM) lint --strict deploy/helm/aegis -f deploy/helm/aegis/values-prod-airgap.yaml
 	$(HELM) lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-design-partner.yaml
+	$(HELM) lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-prod-airgap.yaml --set chaosGameday.enabled=true --set gpuInference.enabled=true
 
 tf-validate:
 	$(TERRAFORM) -chdir=deploy/terraform/aws_airgap_vpc init -backend=false -input=false

@@ -12,7 +12,6 @@ Proves that:
 
 from __future__ import annotations
 
-import builtins
 import shutil
 import subprocess
 import tempfile
@@ -22,6 +21,7 @@ from typing import Any
 import httpx
 import yaml
 from enterprise_twin.idp_seed.meridian_idp import MeridianIdentityProvider
+from enterprise_twin.in_memory_redis import InMemoryRedisDouble
 from enterprise_twin.pg_ephemeral import ephemeral_postgres_cluster
 from fastapi.testclient import TestClient
 
@@ -37,61 +37,6 @@ from sso_delegation_broker.dpop_ssf import mint_dpop_proof
 from sso_delegation_broker.oidc_provider import RemoteOIDCJWKSIdentityProvider
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-
-
-class _InProcessRedisFake:
-    """Thread-safe Redis command subset (`set nx ex`, `setex`, `get`, `sadd`, `smembers`, `pipeline`)."""
-
-    def __init__(self) -> None:
-        self._kv: dict[str, str] = {}
-        self._sets: dict[str, set[str]] = {}
-
-    def set(self, key: str, val: str, *, nx: bool = False, ex: int | None = None) -> bool:
-        _ = ex
-        if nx and key in self._kv:
-            return False
-        self._kv[key] = val
-        return True
-
-    def setex(self, key: str, ttl: int, val: str) -> None:
-        _ = ttl
-        self._kv[key] = val
-
-    def get(self, key: str) -> str | None:
-        return self._kv.get(key)
-
-    def sadd(self, key: str, member: str) -> None:
-        self._sets.setdefault(key, set()).add(member)
-
-    def expire(self, key: str, ttl: int) -> None:
-        _ = (key, ttl)
-
-    def smembers(self, key: str) -> builtins.set[str]:
-        return builtins.set(self._sets.get(key, builtins.set()))
-
-    def pipeline(self) -> _InProcessRedisPipeline:
-        return _InProcessRedisPipeline(self)
-
-
-class _InProcessRedisPipeline:
-    def __init__(self, store: _InProcessRedisFake) -> None:
-        self._store = store
-        self._ops: list[Any] = []
-
-    def setex(self, key: str, ttl: int, val: str) -> None:
-        self._ops.append(lambda: self._store.setex(key, ttl, val))
-
-    def sadd(self, key: str, member: str) -> None:
-        self._ops.append(lambda: self._store.sadd(key, member))
-
-    def expire(self, key: str, ttl: int) -> None:
-        self._ops.append(lambda: self._store.expire(key, ttl))
-
-    def get(self, key: str) -> None:
-        self._ops.append(lambda: self._store.get(key))
-
-    def execute(self) -> list[Any]:
-        return [op() for op in self._ops]
 
 
 def run_design_partner_verification(pg_dsn: str) -> dict[str, Any]:
@@ -157,7 +102,7 @@ def run_design_partner_verification(pg_dsn: str) -> dict[str, Any]:
         http_transport=oidc_transport,
     )
 
-    shared_redis = _InProcessRedisFake()
+    shared_redis = InMemoryRedisDouble()
     with tempfile.TemporaryDirectory(prefix="aegis_dp_wal_") as wal_tmp:
         prod_settings = AegisServiceSettings(
             environment="production",

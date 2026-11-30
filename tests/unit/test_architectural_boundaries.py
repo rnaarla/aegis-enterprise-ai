@@ -83,31 +83,58 @@ def test_commercial_enterprise_tier_points_strictly_inward_to_aegis_core() -> No
 
 
 def test_peer_services_program_to_aegis_core_ports_not_concrete_implementations() -> None:
-    """Services must depend on `aegis_core.ports` rather than importing peer concrete services."""
+    """All 12x11 domain service pairs must communicate strictly via `aegis_core.ports`."""
     violations: list[str] = []
     for svc in sorted(DOMAIN_SERVICES):
+        forbidden_peers = DOMAIN_SERVICES - {svc}
         for py_file in sorted((REPO_ROOT / "services" / svc).rglob("*.py")):
-            imports = _imported_top_level_modules(py_file)
-            # 1. No peer service may import `sso_delegation_broker` (must use TokenVerifierPort/TokenBrokerPort)
-            if svc != "sso_delegation_broker" and "sso_delegation_broker" in imports:
+            bad_peers = _imported_top_level_modules(py_file) & forbidden_peers
+            if bad_peers:
+                violations.append(f"{py_file.relative_to(REPO_ROOT)} -> {sorted(bad_peers)}")
+    assert violations == [], f"Peer service coupling violation (must use aegis_core.ports): {violations}"
+
+
+def test_production_modules_respect_single_responsibility_loc_ceiling() -> None:
+    """Guard against God-Class / God-Module erosion: every production module stays <= 500 LOC."""
+    oversized: list[str] = []
+    for base in ("packages", "services", "enterprise"):
+        for py_file in sorted((REPO_ROOT / base).rglob("*.py")):
+            line_count = len(py_file.read_text(encoding="utf-8").splitlines())
+            if line_count > 500:
+                oversized.append(f"{py_file.relative_to(REPO_ROOT)} ({line_count} LOC > 500)")
+    assert oversized == [], f"God-module cohesion ceiling exceeded: {oversized}"
+
+
+def test_http_route_layers_respect_law_of_demeter() -> None:
+    """HTTP route/app modules must invoke Tell-Don't-Ask facades (`svc.do()`), not `svc.inner.do()`."""
+    forbidden_inner_collaborators = {
+        "silent_health",
+        "billing_meter",
+        "budget_governor",
+        "anomaly_detector",
+        "canary",
+        "dual_control",
+        "scim",
+    }
+    violations: list[str] = []
+    for py_file in sorted((REPO_ROOT / "services").rglob("*.py")):
+        if py_file.name not in ("app.py", "engine.py"):
+            continue
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Attribute)
+                and isinstance(node.func.value.value, ast.Name)
+                and node.func.value.value.id != "self"
+                and node.func.value.attr in forbidden_inner_collaborators
+            ):
                 violations.append(
-                    f"{py_file.relative_to(REPO_ROOT)} imports concrete sso_delegation_broker"
+                    f"{py_file.relative_to(REPO_ROOT)}:{node.lineno} "
+                    f"({node.func.value.value.id}.{node.func.value.attr}.{node.func.attr})"
                 )
-            # 2. `temporal_approval_gate` must use `MCPToolCallerPort`, not `mcp_erp_bridge`
-            if svc != "mcp_erp_bridge" and "mcp_erp_bridge" in imports:
-                violations.append(
-                    f"{py_file.relative_to(REPO_ROOT)} imports concrete mcp_erp_bridge"
-                )
-            # 3. `edge_triage_router` and `pii_unmasking_proxy` share `aegis_core.pii_scanner`, not each other
-            if svc == "edge_triage_router" and "pii_unmasking_proxy" in imports:
-                violations.append(
-                    f"{py_file.relative_to(REPO_ROOT)} imports concrete pii_unmasking_proxy"
-                )
-            if svc == "pii_unmasking_proxy" and "edge_triage_router" in imports:
-                violations.append(
-                    f"{py_file.relative_to(REPO_ROOT)} imports concrete edge_triage_router"
-                )
-    assert violations == [], f"Peer service coupling violation: {violations}"
+    assert violations == [], f"Law of Demeter violation in HTTP transport layer: {violations}"
 
 
 def test_three_tier_test_directory_hygiene() -> None:

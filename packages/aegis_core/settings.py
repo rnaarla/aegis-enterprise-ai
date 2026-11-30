@@ -36,6 +36,11 @@ class AegisServiceSettings(BaseSettings):
     otlp_http_endpoint: str | None = Field(default=None)
     telemetry_max_ring_spans: int = Field(default=4_096, ge=16, le=1_000_000)
 
+    # Optional cluster-shared signing/JWKS & PII vault keys for multi-replica pods
+    broker_jwks_url: str | None = Field(default=None)
+    jwt_signing_private_key_pem: str | None = Field(default=None)
+    pii_vault_master_kek_hex: str | None = Field(default=None)
+
     # Optional offline ES256 Enterprise Edition entitlement credentials
     enterprise_license_jwt: str | None = Field(default=None)
     enterprise_public_key_pem: str | None = Field(default=None)

@@ -3,6 +3,9 @@
 -- Target: PostgreSQL 16 / 17 / 18+
 -- =============================================================================
 
+-- Serialize concurrent multi-replica startup migrations inside PostgreSQL transaction scope
+SELECT pg_advisory_xact_lock(781920441);
+
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aegis_app_runtime') THEN

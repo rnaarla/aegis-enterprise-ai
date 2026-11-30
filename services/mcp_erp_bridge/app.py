@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse
 
-from aegis_core.http_middleware import install_aegis_http_layer
+from aegis_core.http_middleware import extract_optional_bearer_token, install_aegis_http_layer
 from aegis_core.models import JSONRPCRequest
 
 if TYPE_CHECKING:
@@ -27,12 +27,7 @@ def create_mcp_erp_app(mcp_server: MCPERPBridgeServer) -> FastAPI:
         dpop: str | None = Header(default=None, alias="DPoP"),
         client_cert_x5t: str | None = Header(default=None, alias="X-Client-Cert-Thumbprint-S256"),
     ) -> JSONResponse:
-        token: str | None = None
-        if authorization:
-            if authorization.startswith("Bearer "):
-                token = authorization.removeprefix("Bearer ").strip()
-            elif authorization.startswith("DPoP "):
-                token = authorization.removeprefix("DPoP ").strip()
+        token = extract_optional_bearer_token(authorization)
         raw_url = str(request.url).split("?", 1)[0]
         resp = mcp_server.handle_jsonrpc(
             rpc,

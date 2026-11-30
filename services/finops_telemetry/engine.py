@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from aegis_core.http_middleware import install_aegis_http_layer, require_bearer_token
+from aegis_core.models import DepartmentROIReport as DepartmentROIReport
 from aegis_core.ports import DelegationPolicyError, TokenVerifierPort
 from aegis_core.sli_metrics import GLOBAL_SLI_REGISTRY, SLIRegistry
 from finops_telemetry.billing_and_health import (
@@ -85,24 +86,6 @@ class GenAITelemetryEvent(BaseModel):
     onprem_gpu_compute_ms: float = Field(default=0.0, ge=0.0)
     is_retry_attempt: bool = False
     outcome: Literal["VERIFIED_RESOLVED", "HUMAN_ESCALATED", "FAILED_RETRY"]
-
-
-class DepartmentROIReport(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    tenant_id: str
-    cost_center: str
-    total_events: int
-    verified_resolutions: int
-    human_escalations: int
-    failed_retries: int
-    total_tokens: int
-    retry_waste_usd: float
-    total_ai_spend_usd: float
-    net_hours_saved: float
-    gross_productivity_value_usd: float
-    net_roi_usd: float
-    roi_multiple: float
 
 
 class FinOpsTelemetryEngine:
@@ -263,6 +246,22 @@ class FinOpsTelemetryEngine:
     def export_focus_chargeback(self, tenant_id: str) -> list[dict[str, str | float | int]]:
         reports = self.department_roi_reports(tenant_id)
         return render_focus_1_0_chargeback_rows(tenant_id, reports)
+
+    def record_quality_signal(self, sample: QualitySignalSample) -> list[SilentFailureAlert]:
+        """Tell-Don't-Ask facade hiding `SilentFailureHealthMonitor` delegate (Law of Demeter)."""
+        return self.silent_health.record_signal(sample)
+
+    def evaluate_silent_health_alerts(self, tenant_id: str) -> list[SilentFailureAlert]:
+        """Tell-Don't-Ask facade evaluating active semantic degradation alerts."""
+        return self.silent_health.evaluate_alerts(tenant_id)
+
+    def configure_prepaid_commit(self, tenant_id: str, prepaid_commit_usd: float) -> None:
+        """Tell-Don't-Ask facade configuring pre-paid enterprise commit balance."""
+        self.billing_meter.configure_prepaid_commit(tenant_id, prepaid_commit_usd)
+
+    def generate_billing_invoice(self, tenant_id: str) -> TenantBillingInvoice:
+        """Tell-Don't-Ask facade generating HMAC-signed tenant billing invoice."""
+        return self.billing_meter.generate_invoice(tenant_id)
 
     def department_roi_reports(self, tenant_id: str) -> list[DepartmentROIReport]:
         with self._lock:
@@ -447,7 +446,7 @@ def create_finops_app(engine: FinOpsTelemetryEngine, broker: TokenVerifierPort) 
     ) -> list[SilentFailureAlert]:
         claims = broker.verify_and_check_revocation(token)
         _enforce_tenant_match(claims.tenant_id, sample.tenant_id)
-        return engine.silent_health.record_signal(sample)
+        return engine.record_quality_signal(sample)
 
     @app.get("/v1/finops/health/alerts/{tenant_id}", response_model=list[SilentFailureAlert])
     def get_silent_health_alerts(
@@ -456,7 +455,7 @@ def create_finops_app(engine: FinOpsTelemetryEngine, broker: TokenVerifierPort) 
     ) -> list[SilentFailureAlert]:
         claims = broker.verify_and_check_revocation(token)
         _enforce_tenant_match(claims.tenant_id, tenant_id)
-        return engine.silent_health.evaluate_alerts(tenant_id)
+        return engine.evaluate_silent_health_alerts(tenant_id)
 
     @app.post("/v1/finops/billing/commits")
     def set_prepaid_commit(
@@ -465,7 +464,7 @@ def create_finops_app(engine: FinOpsTelemetryEngine, broker: TokenVerifierPort) 
     ) -> dict[str, Any]:
         claims = broker.verify_and_check_revocation(token, required_scope="admin:control_plane")
         _enforce_tenant_match(claims.tenant_id, req.tenant_id)
-        engine.billing_meter.configure_prepaid_commit(req.tenant_id, req.prepaid_commit_usd)
+        engine.configure_prepaid_commit(req.tenant_id, req.prepaid_commit_usd)
         return {"status": "configured", "prepaid_commit_usd": req.prepaid_commit_usd}
 
     @app.get("/v1/finops/billing/invoice/{tenant_id}", response_model=TenantBillingInvoice)
@@ -475,6 +474,6 @@ def create_finops_app(engine: FinOpsTelemetryEngine, broker: TokenVerifierPort) 
     ) -> TenantBillingInvoice:
         claims = broker.verify_and_check_revocation(token, required_scope="admin:control_plane")
         _enforce_tenant_match(claims.tenant_id, tenant_id)
-        return engine.billing_meter.generate_invoice(tenant_id)
+        return engine.generate_billing_invoice(tenant_id)
 
     return app

@@ -1,8 +1,8 @@
-# Deterministic transitive lockfile generated from pyproject.toml (runtime + dev)
+# Deterministic transitive lockfile generated from pyproject.toml + .venv metadata
+# Verified resolvable on PyPI for Python 3.13 Linux (x86_64 & aarch64, runtime + dev)
 annotated-types==0.7.0
 anyio==4.12.1
-ast_serialize==0.13.1
-async-timeout==4.0.3
+ast-serialize==0.13.1
 certifi==2026.1.4
 cffi==2.0.0
 click==8.3.1
@@ -17,7 +17,7 @@ iniconfig==2.3.0
 librt==0.17.0
 lxml==6.0.2
 mypy==2.4.1
-mypy_extensions==1.2.0
+mypy-extensions==1.2.0
 nexus-rpc==1.3.0
 numpy==2.4.2
 opentelemetry-api==1.43.0
@@ -28,25 +28,24 @@ pathspec==1.1.1
 pluggy==1.6.0
 protobuf==6.33.5
 psycopg==3.3.9
+psycopg-binary==3.3.9
 pycparser==3.0
-pydantic-settings==2.7.0
 pydantic==2.12.5
-pydantic_core==2.41.5
-PyJWT==2.10.1
+pydantic-core==2.41.5
+pydantic-settings==2.7.0
+pyjwt==2.10.1
 pypdf==6.6.2
+pytest==8.3.4
 pytest-asyncio==0.24.0
 pytest-cov==6.0.0
-pytest==8.3.4
-python-dateutil==2.9.0.post0
 python-dotenv==1.2.1
-PyYAML==6.0.3
+pyyaml==6.0.3
 redis==7.1.0
 ruff==0.15.16
-six==1.17.0
 starlette==0.41.3
 temporalio==1.21.1
 types-protobuf==6.32.1.20251210
-types-PyYAML==6.0.12.20261122
+types-pyyaml==6.0.12.20261122
+typing-extensions==4.15.0
 typing-inspection==0.4.2
-typing_extensions==4.15.0
 uvicorn==0.34.0

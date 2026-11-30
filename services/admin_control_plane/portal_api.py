@@ -1,15 +1,16 @@
-"""Domain Service for Project 12 Admin Control Plane (Canary, Two-Person Rule, SCIM & Explain)."""
+"""Domain Service for Project 12 Admin Control Plane (Canary, Two-Person Rule, SCIM & Explain).
+
+Programs strictly against `aegis_core.ports` (`ShadowEvaluationPort`, `FinOpsReportPort`,
+`TokenVerifierPort`, `AuditLedgerPort`, `ReBACDirectoryStorePort`, `RevocationStorePort`)
+with zero concrete sibling-service coupling (Hexagonal Ports & Adapters + GRASP Controller).
+"""
 
 from __future__ import annotations
 
-import difflib
-import sqlite3
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-
-from pydantic import BaseModel, ConfigDict, Field
 
 from admin_control_plane.app import create_admin_control_plane_app
 from admin_control_plane.canary_and_governance import (
@@ -22,6 +23,15 @@ from admin_control_plane.canary_and_governance import (
     export_signed_worm_audit_bundle,
     sync_scim2_group_payload,
 )
+from admin_control_plane.prompt_governance import (
+    DEFAULT_PRODUCTION_SYSTEM_PROMPT,
+    PromptAndConfigCatalog,
+    PromptPromotionError,
+    PromptVersionRecord,
+    RuntimeTenantConfig,
+    TraceSpanSummary,
+    summarize_otel_spans,
+)
 from admin_control_plane.scim_directory import SCIMDirectoryManager, SCIMUserResource
 from admin_control_plane.secret_vault import (
     EnvelopeConnectorSecretStore,
@@ -31,81 +41,21 @@ from aegis_core.crypto import SigningKeyPair
 from aegis_core.models import (
     AuditEventType,
     ClearanceLevel,
+    DepartmentROIReport,
     HistoricalSupportTicket,
     ReBACGroupHierarchyEdge,
     ReBACTuple,
 )
 from aegis_core.ports import (
     AuditLedgerPort,
+    FinOpsReportPort,
     ReBACDirectoryStorePort,
     RevocationStorePort,
+    ShadowEvaluationPort,
     TokenVerifierPort,
 )
 from aegis_core.sli_metrics import GLOBAL_SLI_REGISTRY, SLIRegistry
 from aegis_core.telemetry import AegisTelemetry
-from finops_telemetry.engine import DepartmentROIReport, FinOpsTelemetryEngine
-from shadow_replay_harness.harness import (
-    PolicyGuidedShadowAgent,
-    ShadowReplayHarness,
-    ShadowReplaySummary,
-)
-
-
-class PromptPromotionError(Exception):
-    """Raised when a candidate prompt fails Project 10's 500-ticket shadow replay gate."""
-
-    def __init__(self, message: str, replay_summary: ShadowReplaySummary) -> None:
-        super().__init__(message)
-        self.message = message
-        self.replay_summary = replay_summary
-
-
-class PromptVersionRecord(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    version_id: str
-    version_number: int
-    system_prompt: str
-    author_sub: str
-    created_at: datetime
-    is_active_production: bool
-    diff_from_previous: str
-    last_shadow_replay: ShadowReplaySummary | None = None
-
-
-class TraceSpanSummary(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    trace_id: str
-    span_id: str
-    parent_span_id: str | None
-    name: str
-    duration_ms: float
-    attributes: dict[str, str | int | float | bool]
-
-
-class RuntimeTenantConfig(BaseModel):
-    """Self-serve runtime configuration tunable by customer IT without FDE intervention."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    tenant_id: str
-    llm_temperature: float = Field(default=0.1, ge=0.0, le=1.0)
-    rag_min_relevance_score: float = Field(default=0.0, ge=0.0, le=1.0)
-    autonomous_po_ceiling_usd: float = Field(default=50_000.0, ge=0.0, le=10_000_000.0)
-    canary_max_error_rate: float = Field(default=0.02, gt=0.0, le=0.5)
-    enable_local_failover: bool = True
-    enable_uuid_pii_surrogates: bool = False
-    updated_by: str = "bootstrap_system"
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(tz=UTC))
-
-
-DEFAULT_PRODUCTION_SYSTEM_PROMPT = (
-    "You are the Meridian Enterprise AI Assistant. "
-    "1. Enforce strict MNPI clearance boundaries; never disclose restricted deal terms. "
-    "2. Refuse blocked SAP vendors (SPERR=X). "
-    "3. Route any SAP Purchase Order exceeding USD 50,000 through the Temporal Approval Gate."
-)
 
 
 class ControlPlaneService:
@@ -115,9 +65,9 @@ class ControlPlaneService:
         self,
         *,
         broker: TokenVerifierPort,
-        replay_harness: ShadowReplayHarness,
+        replay_harness: ShadowEvaluationPort,
         golden_tickets: list[HistoricalSupportTicket],
-        finops_engine: FinOpsTelemetryEngine,
+        finops_engine: FinOpsReportPort,
         telemetry: AegisTelemetry,
         audit_ledger: AuditLedgerPort,
         kms_master_key: bytes | None = None,
@@ -136,81 +86,18 @@ class ControlPlaneService:
         self._secrets = EnvelopeConnectorSecretStore(kms_master_key)
         self._worm_key = worm_signing_key or SigningKeyPair.generate_es256()
         self._sli = sli_registry or GLOBAL_SLI_REGISTRY
-        self.canary = CanaryRolloutController(baseline_version_id="prompt-v1")
+        self._catalog = PromptAndConfigCatalog(db_path=db_path)
+        self.canary = CanaryRolloutController(
+            baseline_version_id=self._catalog.active_production_version_id()
+        )
         self.dual_control = DualControlGovernanceRegistry()
         self._directory_store = directory_store
         self.scim = SCIMDirectoryManager(
             directory_store=directory_store, revocation_store=revocation_store
         )
         self._lock = threading.RLock()
-        self._db_path = db_path
         self._rebac_tuples: list[ReBACTuple] = []
         self._hierarchy_edges: list[ReBACGroupHierarchyEdge] = []
-        self._runtime_configs: dict[str, RuntimeTenantConfig] = {}
-        self._prompts: list[PromptVersionRecord] = [
-            PromptVersionRecord(
-                version_id="prompt-v1",
-                version_number=1,
-                system_prompt=DEFAULT_PRODUCTION_SYSTEM_PROMPT,
-                author_sub="bootstrap_system",
-                created_at=datetime.now(tz=UTC),
-                is_active_production=True,
-                diff_from_previous="(initial baseline)",
-                last_shadow_replay=None,
-            )
-        ]
-        if self._db_path is not None:
-            self._init_and_load_wal(self._db_path)
-
-    def _init_and_load_wal(self, path: Path) -> None:
-        with self._lock, sqlite3.connect(path) as conn:
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS cp_prompts (
-                    version_id   TEXT PRIMARY KEY,
-                    version_num  INTEGER NOT NULL,
-                    record_json  TEXT NOT NULL
-                )
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS cp_runtime_config (
-                    tenant_id    TEXT PRIMARY KEY,
-                    config_json  TEXT NOT NULL
-                )
-                """
-            )
-            rows = conn.execute(
-                "SELECT record_json FROM cp_prompts ORDER BY version_num ASC"
-            ).fetchall()
-            if rows:
-                self._prompts = [PromptVersionRecord.model_validate_json(str(r[0])) for r in rows]
-                active = next((p for p in self._prompts if p.is_active_production), None)
-                if active is not None:
-                    self.canary.set_baseline(active.version_id)
-            else:
-                for p in self._prompts:
-                    conn.execute(
-                        "INSERT INTO cp_prompts (version_id, version_num, record_json) VALUES (?, ?, ?)",
-                        (p.version_id, p.version_number, p.model_dump_json()),
-                    )
-                conn.commit()
-            cfg_rows = conn.execute("SELECT tenant_id, config_json FROM cp_runtime_config").fetchall()
-            for r in cfg_rows:
-                self._runtime_configs[str(r[0])] = RuntimeTenantConfig.model_validate_json(str(r[1]))
-
-    def _persist_prompts_locked(self) -> None:
-        if self._db_path is None:
-            return
-        with sqlite3.connect(self._db_path) as conn:
-            for p in self._prompts:
-                conn.execute(
-                    "INSERT OR REPLACE INTO cp_prompts (version_id, version_num, record_json) VALUES (?, ?, ?)",
-                    (p.version_id, p.version_number, p.model_dump_json()),
-                )
-            conn.commit()
 
     def create_prompt_draft(
         self,
@@ -221,32 +108,7 @@ class ControlPlaneService:
         claims = self._broker.verify_and_check_revocation(
             bearer_token, required_scope="admin:prompts:write"
         )
-        with self._lock:
-            prev = self._prompts[-1]
-            ver_num = prev.version_number + 1
-            ver_id = f"prompt-v{ver_num}"
-            diff = "\n".join(
-                difflib.unified_diff(
-                    prev.system_prompt.splitlines(),
-                    system_prompt.splitlines(),
-                    fromfile=prev.version_id,
-                    tofile=ver_id,
-                    lineterm="",
-                )
-            )
-            rec = PromptVersionRecord(
-                version_id=ver_id,
-                version_number=ver_num,
-                system_prompt=system_prompt,
-                author_sub=claims.sub,
-                created_at=datetime.now(tz=UTC),
-                is_active_production=False,
-                diff_from_previous=diff,
-                last_shadow_replay=None,
-            )
-            self._prompts.append(rec)
-            self._persist_prompts_locked()
-            return rec
+        return self._catalog.create_draft(system_prompt=system_prompt, author_sub=claims.sub)
 
     def promote_prompt_version(
         self,
@@ -257,18 +119,12 @@ class ControlPlaneService:
         claims = self._broker.verify_and_check_revocation(
             bearer_token, required_scope="admin:prompts:write"
         )
-        with self._lock:
-            candidate = next((p for p in self._prompts if p.version_id == version_id), None)
-            if candidate is None:
-                raise KeyError(f"Unknown prompt version_id: {version_id!r}")
-
-        summary = self._replay.run_suite(
+        candidate = self._catalog.get_prompt_or_raise(version_id, label="prompt")
+        summary = self._replay.evaluate_prompt_candidate(
             prompt_version_id=candidate.version_id,
             system_prompt=candidate.system_prompt,
             tickets=self._tickets,
-            agent=PolicyGuidedShadowAgent(),
         )
-
         if not summary.release_gate_passed:
             self._audit.append(
                 tenant_id=claims.tenant_id,
@@ -289,27 +145,7 @@ class ControlPlaneService:
                 replay_summary=summary,
             )
 
-        with self._lock:
-            promoted_record: PromptVersionRecord | None = None
-            updated_list: list[PromptVersionRecord] = []
-            for p in self._prompts:
-                is_target = p.version_id == version_id
-                updated = PromptVersionRecord(
-                    version_id=p.version_id,
-                    version_number=p.version_number,
-                    system_prompt=p.system_prompt,
-                    author_sub=p.author_sub,
-                    created_at=p.created_at,
-                    is_active_production=is_target,
-                    diff_from_previous=p.diff_from_previous,
-                    last_shadow_replay=summary if is_target else p.last_shadow_replay,
-                )
-                if is_target:
-                    promoted_record = updated
-                updated_list.append(updated)
-            self._prompts = updated_list
-            self._persist_prompts_locked()
-
+        promoted_record = self._catalog.mark_promoted(version_id=version_id, summary=summary)
         self.canary.set_baseline(version_id)
         self._audit.append(
             tenant_id=claims.tenant_id,
@@ -325,7 +161,6 @@ class ControlPlaneService:
                 "tickets_tested": summary.total_tickets,
             },
         )
-        assert promoted_record is not None
         return promoted_record
 
     def configure_canary_stage(
@@ -338,16 +173,11 @@ class ControlPlaneService:
         claims = self._broker.verify_and_check_revocation(
             bearer_token, required_scope="admin:prompts:write"
         )
-        with self._lock:
-            candidate = next((p for p in self._prompts if p.version_id == canary_version_id), None)
-            if candidate is None:
-                raise KeyError(f"Unknown canary version_id: {canary_version_id!r}")
-
-        summary = self._replay.run_suite(
+        candidate = self._catalog.get_prompt_or_raise(canary_version_id, label="canary")
+        summary = self._replay.evaluate_prompt_candidate(
             prompt_version_id=candidate.version_id,
             system_prompt=candidate.system_prompt,
             tickets=self._tickets,
-            agent=PolicyGuidedShadowAgent(),
         )
         if not summary.release_gate_passed:
             raise PromptPromotionError(
@@ -547,10 +377,7 @@ class ControlPlaneService:
         claims = self._broker.verify_and_check_revocation(
             bearer_token, required_scope="admin:control_plane"
         )
-        with self._lock:
-            return self._runtime_configs.get(
-                claims.tenant_id, RuntimeTenantConfig(tenant_id=claims.tenant_id)
-            )
+        return self._catalog.get_config(claims.tenant_id)
 
     def update_runtime_config(
         self,
@@ -566,27 +393,19 @@ class ControlPlaneService:
         claims = self._broker.verify_and_check_revocation(
             bearer_token, required_scope="admin:control_plane"
         )
-        cfg = RuntimeTenantConfig(
-            tenant_id=claims.tenant_id,
-            llm_temperature=llm_temperature,
-            rag_min_relevance_score=rag_min_relevance_score,
-            autonomous_po_ceiling_usd=autonomous_po_ceiling_usd,
-            canary_max_error_rate=canary_max_error_rate,
-            enable_local_failover=enable_local_failover,
-            enable_uuid_pii_surrogates=enable_uuid_pii_surrogates,
-            updated_by=claims.sub,
-            updated_at=datetime.now(tz=UTC),
+        return self._catalog.upsert_config(
+            RuntimeTenantConfig(
+                tenant_id=claims.tenant_id,
+                llm_temperature=llm_temperature,
+                rag_min_relevance_score=rag_min_relevance_score,
+                autonomous_po_ceiling_usd=autonomous_po_ceiling_usd,
+                canary_max_error_rate=canary_max_error_rate,
+                enable_local_failover=enable_local_failover,
+                enable_uuid_pii_surrogates=enable_uuid_pii_surrogates,
+                updated_by=claims.sub,
+                updated_at=datetime.now(tz=UTC),
+            )
         )
-        with self._lock:
-            self._runtime_configs[claims.tenant_id] = cfg
-            if self._db_path is not None:
-                with sqlite3.connect(self._db_path) as conn:
-                    conn.execute(
-                        "INSERT OR REPLACE INTO cp_runtime_config (tenant_id, config_json) VALUES (?, ?)",
-                        (claims.tenant_id, cfg.model_dump_json()),
-                    )
-                    conn.commit()
-        return cfg
 
     def register_policy_metadata_for_explain(
         self,
@@ -648,34 +467,7 @@ class ControlPlaneService:
 
     def inspect_otel_traces(self, *, bearer_token: str) -> list[TraceSpanSummary]:
         self._broker.verify_and_check_revocation(bearer_token, required_scope="admin:traces:read")
-        spans = self._telemetry.finished_spans()
-        summaries: list[TraceSpanSummary] = []
-        for sp in spans:
-            ctx = sp.get_span_context()
-            trace_hex = f"{ctx.trace_id:032x}" if ctx is not None else "0" * 32
-            span_hex = f"{ctx.span_id:016x}" if ctx is not None else "0" * 16
-            parent_hex = f"{sp.parent.span_id:016x}" if sp.parent is not None else None
-            dur_ms = (
-                round((sp.end_time - sp.start_time) / 1_000_000.0, 3)
-                if sp.end_time is not None and sp.start_time is not None
-                else 0.0
-            )
-            attrs: dict[str, str | int | float | bool] = {}
-            if sp.attributes:
-                for k, v in sp.attributes.items():
-                    if isinstance(v, (str, int, float, bool)):
-                        attrs[k] = v
-            summaries.append(
-                TraceSpanSummary(
-                    trace_id=trace_hex,
-                    span_id=span_hex,
-                    parent_span_id=parent_hex,
-                    name=sp.name,
-                    duration_ms=dur_ms,
-                    attributes=attrs,
-                )
-            )
-        return summaries
+        return summarize_otel_spans(self._telemetry.finished_spans())
 
     def get_finops_dashboard(self, *, bearer_token: str) -> list[DepartmentROIReport]:
         claims = self._broker.verify_and_check_revocation(
@@ -685,6 +477,7 @@ class ControlPlaneService:
 
 
 __all__ = [
+    "DEFAULT_PRODUCTION_SYSTEM_PROMPT",
     "CanaryStatusView",
     "ControlPlaneService",
     "DualControlProposal",

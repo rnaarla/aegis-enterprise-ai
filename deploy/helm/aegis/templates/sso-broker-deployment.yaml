@@ -7,7 +7,16 @@ metadata:
     app.kubernetes.io/instance: {{ .Release.Name }}
     app.kubernetes.io/part-of: aegis-platform
 spec:
+  {{- if not .Values.sreOperability.hpaEnabled }}
   replicas: {{ .Values.ssoBroker.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 10
+  progressDeadlineSeconds: 300
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app.kubernetes.io/name: sso-delegation-broker
@@ -18,28 +27,50 @@ spec:
         prometheus.io/scrape: "true"
         prometheus.io/path: "/metrics"
         prometheus.io/port: {{ .Values.ssoBroker.port | quote }}
+        sidecar.istio.io/rewriteAppHTTPProbers: "true"
+        checksum/config: {{ include (print $.Template.BasePath "/runtime-config-and-secrets.yaml") $ | sha256sum }}
       labels:
         app.kubernetes.io/name: sso-delegation-broker
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/part-of: aegis-platform
     spec:
+      serviceAccountName: {{ .Release.Name }}-sso-broker
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: sso-delegation-broker
+              app.kubernetes.io/instance: {{ .Release.Name }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
+        runAsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: sso-delegation-broker
           image: "{{ .Values.global.imageRegistry }}/{{ .Values.ssoBroker.image.repository }}@{{ .Values.ssoBroker.image.digest }}"
           imagePullPolicy: IfNotPresent
+          args:
+            - "uvicorn"
+            - "runtime_host.bootstrap:create_service_app_from_env"
+            - "--factory"
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - {{ .Values.ssoBroker.port | quote }}
           ports:
             - name: http
               containerPort: {{ .Values.ssoBroker.port }}
           env:
             - name: AEGIS_SERVICE_NAME
               value: "sso-delegation-broker"
+            - name: AEGIS_ENVIRONMENT
+              value: {{ .Values.global.environment | quote }}
             - name: AEGIS_TENANT_ID
               value: {{ .Values.global.tenantId | quote }}
             - name: AEGIS_DEMO_TWIN_ENABLED
@@ -48,8 +79,14 @@ spec:
               value: {{ .Values.ssoBroker.oidcIssuerUrl | quote }}
             - name: AEGIS_MAX_TOKEN_TTL_SECONDS
               value: {{ .Values.ssoBroker.maxTokenTtlSeconds | quote }}
+            - name: AEGIS_VLLM_BASE_URL
+              value: {{ printf "http://%s-vllm-awq-enclave:8000" .Release.Name | quote }}
             - name: HF_HUB_OFFLINE
               value: "1"
+            {{- include "aegis.runtimeSecretEnv" $ | nindent 12 }}
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
           startupProbe:
             httpGet:
               path: /healthz
@@ -70,16 +107,24 @@ spec:
             timeoutSeconds: 2
           lifecycle:
             preStop:
-              httpGet:
-                path: /v1/ops/drain
-                port: http
+              exec:
+                command:
+                  - "python"
+                  - "-c"
+                  - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:{{ .Values.ssoBroker.port }}/v1/ops/drain', data=b'', timeout=2)"
           securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
           resources:
             {{- toYaml .Values.ssoBroker.resources | nindent 12 }}
+      volumes:
+        - name: tmp-dir
+          emptyDir:
+            sizeLimit: 64Mi
 ---
 apiVersion: v1
 kind: Service
@@ -88,6 +133,7 @@ metadata:
   labels:
     app.kubernetes.io/name: sso-delegation-broker
     app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: aegis-platform
 spec:
   type: ClusterIP
   selector:

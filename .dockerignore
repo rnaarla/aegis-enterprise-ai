@@ -1,0 +1,33 @@
+# =============================================================================
+# Aegis Enterprise AI — Strict Docker Build Context Exclusions
+# Prevents secret leakage (.env*), local state (*.sqlite*), and build bloat
+# =============================================================================
+.git
+.gitignore
+.github
+.venv
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.coverage
+.coverage.*
+htmlcov
+node_modules
+**/node_modules
+deploy/terraform/**/.terraform
+**/.terraform
+*.tfstate
+*.tfstate.*
+*.sqlite*
+**/*.sqlite*
+.env*
+**/.env*
+__pycache__
+**/__pycache__
+*.py[cod]
+*$py.class
+tests
+benchmarks
+build
+dist
+*.egg-info

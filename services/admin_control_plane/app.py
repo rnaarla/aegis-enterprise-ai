@@ -22,8 +22,7 @@ from admin_control_plane.canary_and_governance import (
 from admin_control_plane.scim_directory import SCIMUserResource
 from admin_control_plane.secret_vault import MaskedConnectorSecret
 from aegis_core.http_middleware import install_aegis_http_layer, require_bearer_token
-from aegis_core.models import ClearanceLevel
-from finops_telemetry.engine import DepartmentROIReport
+from aegis_core.models import ClearanceLevel, DepartmentROIReport
 
 if TYPE_CHECKING:
     from admin_control_plane.portal_api import (

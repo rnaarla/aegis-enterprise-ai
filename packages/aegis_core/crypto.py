@@ -11,6 +11,8 @@ import uuid
 from collections import deque
 from dataclasses import dataclass
 from typing import Any
+from urllib import request as urllib_request
+from urllib.parse import urlparse
 
 import jwt
 from cryptography.hazmat.primitives import serialization
@@ -141,6 +143,50 @@ class SigningKeyPair:
             public_jwk=jwk,
         )
 
+    @classmethod
+    def from_private_pem(cls, pem_bytes: bytes) -> SigningKeyPair:
+        """Load a cluster-shared ES256 (P-256) or RS256 private PEM key with deterministic `kid`."""
+        loaded = serialization.load_pem_private_key(pem_bytes, password=None)
+        private_pem = loaded.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        public_pem = loaded.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        if isinstance(loaded, ec.EllipticCurvePrivateKey):
+            ec_nums = loaded.public_key().public_numbers()
+            x_b64 = _b64url_uint(ec_nums.x, 32)
+            y_b64 = _b64url_uint(ec_nums.y, 32)
+            kid = compute_jwk_thumbprint({"crv": "P-256", "kty": "EC", "x": x_b64, "y": y_b64})
+            return cls(
+                kid=kid,
+                algorithm="ES256",
+                private_pem=private_pem,
+                public_pem=public_pem,
+                public_jwk={
+                    "kty": "EC", "crv": "P-256", "use": "sig", "alg": "ES256", "kid": kid,
+                    "x": x_b64, "y": y_b64,
+                },
+            )
+        if isinstance(loaded, rsa.RSAPrivateKey):
+            rsa_nums = loaded.public_key().public_numbers()
+            n_b64 = _b64url_uint(rsa_nums.n, (rsa_nums.n.bit_length() + 7) // 8)
+            e_b64 = _b64url_uint(rsa_nums.e, (rsa_nums.e.bit_length() + 7) // 8)
+            kid = compute_jwk_thumbprint({"e": e_b64, "kty": "RSA", "n": n_b64})
+            return cls(
+                kid=kid,
+                algorithm="RS256",
+                private_pem=private_pem,
+                public_pem=public_pem,
+                public_jwk={
+                    "kty": "RSA", "use": "sig", "alg": "RS256", "kid": kid, "n": n_b64, "e": e_b64
+                },
+            )
+        raise ValueError(f"Unsupported PEM private key type: {type(loaded).__name__}")
+
 
 class SigningKeyRing:
     """Zero-downtime dual/multi-key ring supporting seamless `kid` rotation with JWKS grace window."""
@@ -201,14 +247,36 @@ def _serialize_actor_claim(act: ActorClaim) -> dict[str, Any]:
 
 
 class JWKSVerifier:
-    """Verifies RFC 8693 delegated tokens against a set of trusted public JWKs."""
+    """Verifies RFC 8693 delegated tokens against local or remote cluster public JWKS."""
 
-    def __init__(self, *, issuer: str, expected_audience: str, jwks: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        *,
+        issuer: str,
+        expected_audience: str,
+        jwks: dict[str, Any],
+        jwks_url: str | None = None,
+    ) -> None:
         self._issuer = issuer
         self._expected_audience = expected_audience
+        self._jwks_url = jwks_url
         self._lock = threading.RLock()
         self._keys_by_kid: dict[str, tuple[Any, str]] = {}
         self.reload_jwks(jwks)
+
+    def _refresh_remote_jwks(self) -> None:
+        if not self._jwks_url:
+            return
+        parsed_url = urlparse(self._jwks_url)
+        if parsed_url.scheme not in ("http", "https"):
+            raise TokenVerificationError(f"Unsupported JWKS URL scheme: {parsed_url.scheme!r}")
+        try:
+            with urllib_request.urlopen(self._jwks_url, timeout=3.0) as resp:  # noqa: S310
+                remote_payload = json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:
+            raise TokenVerificationError(f"Remote JWKS fetch failed ({self._jwks_url}): {exc}") from exc
+        if isinstance(remote_payload, dict):
+            self.reload_jwks(remote_payload)
 
     def reload_jwks(self, jwks: dict[str, Any]) -> None:
         raw_keys = jwks.get("keys", [])
@@ -244,6 +312,10 @@ class JWKSVerifier:
         kid = str(header.get("kid", ""))
         with self._lock:
             key_entry = self._keys_by_kid.get(kid)
+        if key_entry is None and self._jwks_url:
+            self._refresh_remote_jwks()
+            with self._lock:
+                key_entry = self._keys_by_kid.get(kid)
         if key_entry is None:
             raise TokenVerificationError(f"Unknown signing key id: {kid!r}")
 

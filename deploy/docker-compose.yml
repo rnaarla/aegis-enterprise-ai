@@ -1,3 +1,9 @@
+# Local Development Backing Services Compose Topology
+# Security Invariant (INF-09):
+#   - `aegis_migrator` is strictly the bootstrap/DDL schema owner.
+#   - Application runtime services MUST connect as `aegis_service_user`
+#     (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`), provisioned by
+#     `002_init_non_superuser.sql` (`postgresql://aegis_service_user:...@postgres-rls:5432/aegis`).
 services:
   postgres-rls:
     image: pgvector/pgvector:pg17
@@ -5,9 +11,11 @@ services:
     environment:
       POSTGRES_USER: aegis_migrator
       POSTGRES_PASSWORD: ${AEGIS_DB_PASSWORD:-local_dev_only_change_me}
+      AEGIS_SERVICE_DB_PASSWORD: ${AEGIS_SERVICE_DB_PASSWORD:-local_dev_service_only_change_me}
       POSTGRES_DB: aegis
     volumes:
       - ./../services/secure_rag_engine/sql/001_rls_schema.sql:/docker-entrypoint-initdb.d/001_rls_schema.sql:ro
+      - ./docker/init-non-superuser.sql:/docker-entrypoint-initdb.d/002_init_non_superuser.sql:ro
     networks:
       - aegis-internal
     healthcheck:

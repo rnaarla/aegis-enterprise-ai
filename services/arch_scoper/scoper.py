@@ -27,14 +27,7 @@ class ScopeDiscoveryIntake(BaseModel):
     air_gapped_vpc_required: bool
     requested_hosted_public_llm_api: bool = False
     legacy_sources: list[
-        Literal[
-            "SAP_SOAP",
-            "ORACLE_ERP",
-            "COBOL_MAINFRAME",
-            "DB2_CDC",
-            "SCANNED_PDFS",
-            "SHAREPOINT",
-        ]
+        Literal["SAP_SOAP", "ORACLE_ERP", "COBOL_MAINFRAME", "DB2_CDC", "SCANNED_PDFS", "SHAREPOINT"]
     ]
     peak_concurrent_users: int = Field(ge=1, le=50_000)
     corpus_document_count: int = Field(ge=100, le=100_000_000)
@@ -115,18 +108,18 @@ def validate_mermaid_flowchart_syntax(diagram: str) -> tuple[bool, str]:
 class ArchitectureScoperEngine:
     """Deterministic scoping engine with Branch-and-Bound SKU Optimizer, OSCAL SSP & Monte Carlo."""
 
-    def generate_sow(self, intake: ScopeDiscoveryIntake) -> GeneratedSOWPackage:
+    def _select_modules_and_resolve_conflicts(
+        self, intake: ScopeDiscoveryIntake
+    ) -> tuple[list[str], list[ConstraintConflict], bool]:
         conflicts: list[ConstraintConflict] = []
         modules: list[str] = [
             "P1: SSO & Delegation Broker",
             "P4: Row-Level Secure RAG",
             "P9: FinOps & ROI",
+            "P10: Historical Shadow Replay Harness",
             "P12: Admin Portal",
         ]
-
-        use_self_hosted_llm = intake.air_gapped_vpc_required or (
-            "FEDRAMP_HIGH" in intake.compliance_regimes
-        )
+        use_self_hosted_llm = intake.air_gapped_vpc_required or ("FEDRAMP_HIGH" in intake.compliance_regimes)
         if intake.air_gapped_vpc_required and intake.requested_hosted_public_llm_api:
             conflicts.append(
                 ConstraintConflict(
@@ -146,13 +139,8 @@ class ArchitectureScoperEngine:
 
         if intake.air_gapped_vpc_required:
             modules.append("P2: Air-Gapped Helm + Zarf Deployer")
-
-        if any(
-            s in intake.legacy_sources
-            for s in ("COBOL_MAINFRAME", "DB2_CDC", "SCANNED_PDFS", "SHAREPOINT")
-        ):
+        if any(s in intake.legacy_sources for s in ("COBOL_MAINFRAME", "DB2_CDC", "SCANNED_PDFS", "SHAREPOINT")):
             modules.append("P3: Unstructured Legacy Ingestor (OCR + COBOL)")
-
         if any(s in intake.legacy_sources for s in ("SAP_SOAP", "ORACLE_ERP")):
             modules.append("P5: Raw MCP-to-ERP SOAP Bridge")
         elif intake.autonomous_write_max_usd > 0:
@@ -179,33 +167,27 @@ class ArchitectureScoperEngine:
                     conflict_code="HIPAA_PHI_PUBLIC_LLM_API",
                     severity="WARNING",
                     explanation="HIPAA PHI workloads routed to hosted cloud LLM require pre-flight PHI redaction.",
-                    enforced_resolution=(
-                        "Enforced P6 Deterministic PII/PHI Proxy + P8 On-Prem Triage before egress."
-                    ),
+                    enforced_resolution="Enforced P6 Deterministic PII/PHI Proxy + P8 On-Prem Triage before egress.",
                 )
             )
-
         if any(r in intake.compliance_regimes for r in ("PCI_DSS", "HIPAA", "SEC_FINRA_MNPI")):
-            modules.append("P6: Deterministic PII Unmasking Proxy")
-            modules.append("P8: Local Quantized AWQ 8B Triage Node")
-
+            modules.extend(["P6: Deterministic PII Unmasking Proxy", "P8: Local Quantized AWQ 8B Triage Node"])
         if intake.autonomous_write_max_usd > 0:
             modules.append("P7: Async Temporal Approval Gate")
+        return sorted(set(modules)), conflicts, use_self_hosted_llm
 
-        modules.append("P10: Historical Shadow Replay Harness")
-        sorted_modules = sorted(set(modules))
-
+    def _compute_infrastructure_bom(
+        self, intake: ScopeDiscoveryIntake, *, use_self_hosted_llm: bool
+    ) -> InfrastructureBOM:
         gpu_type, gpu_count, vram_gb, gpu_monthly_usd, proj_ttft = solve_optimal_gpu_topology(
             peak_concurrent_users=intake.peak_concurrent_users,
             self_hosted_70b_required=use_self_hosted_llm,
             target_ttft_p99_ms=intake.target_ttft_p99_ms,
         )
-
         pg_gb = max(50, math.ceil((intake.corpus_document_count * 8 * 4096) / (1024**3)) * 2)
         ch_gb = max(100, intake.peak_concurrent_users * 2)
         monthly_usd = round(gpu_monthly_usd + pg_gb * 0.25 + ch_gb * 0.12 + 450.0, 2)
-
-        bom = InfrastructureBOM(
+        return InfrastructureBOM(
             inference_gpu_type=gpu_type,
             inference_gpu_count=gpu_count,
             total_vram_gb=vram_gb,
@@ -215,7 +197,8 @@ class ArchitectureScoperEngine:
             projected_ttft_p99_ms=proj_ttft,
         )
 
-        threats = [
+    def _build_threat_model(self) -> list[ThreatControlMapping]:
+        return [
             ThreatControlMapping(
                 threat_id="THR-01",
                 stride_category="Elevation of Privilege",
@@ -235,14 +218,14 @@ class ArchitectureScoperEngine:
                 stride_category="Tampering / Excessive Agency",
                 owasp_llm_ref="LLM06: Excessive Agency",
                 attack_scenario=(
-                    "Agent hallucinates or double-submits a high-dollar ERP Purchase Order "
-                    "or Vendor bank IBAN drifts."
+                    "Agent hallucinates or double-submits a high-dollar ERP Purchase Order or Vendor bank IBAN drifts."
                 ),
                 mitigating_aegis_module="P5 (AIMD + WAL Idempotency) + P7 (Quorum/SoD + WebAuthn FIDO2 + ETag)",
             ),
         ]
 
-        plan = [
+    def _build_four_week_plan(self) -> list[MilestoneWeek]:
+        return [
             MilestoneWeek(
                 week=1,
                 deliverable="VPC / Air-Gap Foundation, SSO Token Exchange (P1) & Kernel RLS RAG (P4)",
@@ -269,26 +252,22 @@ class ArchitectureScoperEngine:
             ),
         ]
 
+    def _build_mermaid_topology(self, intake: ScopeDiscoveryIntake, sorted_modules: list[str]) -> str:
         diag_lines = ["flowchart LR", '    IdP["Client Enterprise IdP"] --> Broker["P1: RFC 8693 Delegation Broker"]']
         if intake.air_gapped_vpc_required:
             diag_lines.append('    subgraph VPC["Zero-Egress Air-Gapped Customer VPC (P2)"]')
-        has_p8 = any(m.startswith("P8:") for m in sorted_modules)
-        has_p6 = any(m.startswith("P6:") for m in sorted_modules)
-        has_p3 = any(m.startswith("P3:") for m in sorted_modules)
-        has_p5 = any(m.startswith("P5:") for m in sorted_modules)
-        has_p7 = any(m.startswith("P7:") for m in sorted_modules)
-
-        if has_p8 and has_p6:
+        prefixes = {m.split(":", 1)[0] for m in sorted_modules}
+        if "P8" in prefixes and "P6" in prefixes:
             diag_lines.append('    Broker --> Triage["P8: Local AWQ 8B Triage"]')
             diag_lines.append('    Triage --> PII["P6: Deterministic PII Proxy"]')
-        if has_p3:
+        if "P3" in prefixes:
             diag_lines.append('    ETL["P3: Legacy COBOL/DB2/OCR Ingestor"] --> RAG["P4: Postgres 18 FORCE RLS RAG"]')
         diag_lines.append('    Broker --> RAG["P4: Postgres 18 FORCE RLS RAG"]')
-        if has_p5 and has_p7:
+        if "P5" in prefixes and "P7" in prefixes:
             diag_lines.append('    RAG --> Gate["P7: Temporal Approval Gate"]')
             diag_lines.append('    Gate --> MCP["P5: SAP/Oracle MCP Bridge"]')
             diag_lines.append('    MCP --> Admin["P9, P10 & P12: FinOps, Shadow & Admin Portal"]')
-        elif has_p5:
+        elif "P5" in prefixes:
             diag_lines.append('    RAG --> MCP["P5: SAP/Oracle MCP Bridge"]')
             diag_lines.append('    MCP --> Admin["P9, P10 & P12: FinOps, Shadow & Admin Portal"]')
         else:
@@ -299,7 +278,40 @@ class ArchitectureScoperEngine:
         valid_diag, diag_msg = validate_mermaid_flowchart_syntax(diagram)
         if not valid_diag:
             raise ValueError(f"Generated invalid Mermaid diagram: {diag_msg}")
+        return diagram
 
+    def _render_sow_markdown(
+        self,
+        intake: ScopeDiscoveryIntake,
+        conflicts: list[ConstraintConflict],
+        bom: InfrastructureBOM,
+        mc_risk: dict[str, float | str],
+    ) -> str:
+        conflict_md = (
+            "\n".join(
+                f"- **[{c.severity}] {c.conflict_code}:** {c.explanation} -> *{c.enforced_resolution}*"
+                for c in conflicts
+            )
+            or "- Zero architectural constraint conflicts detected."
+        )
+        return (
+            f"# 4-Week Statement of Work — {intake.client_name}\n\n"
+            f"## Objective\n{intake.executive_objective}\n\n"
+            f"## Architectural Constraint Resolutions\n{conflict_md}\n\n"
+            f"## Infrastructure Sizing & Monthly Run-Rate\n"
+            f"- **Compute:** {bom.inference_gpu_count}x {bom.inference_gpu_type} "
+            f"({bom.total_vram_gb} GB VRAM, projected TTFT p99 `{bom.projected_ttft_p99_ms}ms`)\n"
+            f"- **Storage:** {bom.pgvector_storage_gb} GB RLS Vector DB + "
+            f"{bom.clickhouse_telemetry_storage_gb} GB FinOps OLAP\n"
+            f"- **Estimated Run-Rate:** USD {bom.estimated_monthly_infra_usd:,.2f}/month\n"
+            f"- **Monte Carlo Schedule:** p50 `{mc_risk['p50_business_days']}` days / "
+            f"p90 `{mc_risk['p90_business_days']}` days\n"
+        )
+
+    def generate_sow(self, intake: ScopeDiscoveryIntake) -> GeneratedSOWPackage:
+        sorted_modules, conflicts, use_self_hosted = self._select_modules_and_resolve_conflicts(intake)
+        bom = self._compute_infrastructure_bom(intake, use_self_hosted_llm=use_self_hosted)
+        diagram = self._build_mermaid_topology(intake, sorted_modules)
         oscal = generate_oscal_ssp_json(
             client_name=intake.client_name,
             selected_modules=sorted_modules,
@@ -316,37 +328,15 @@ class ArchitectureScoperEngine:
             has_sap_soap="SAP_SOAP" in intake.legacy_sources,
             has_cobol="COBOL_MAINFRAME" in intake.legacy_sources,
         )
-
-        conflict_md = (
-            "\n".join(
-                f"- **[{c.severity}] {c.conflict_code}:** {c.explanation} -> *{c.enforced_resolution}*"
-                for c in conflicts
-            )
-            or "- Zero architectural constraint conflicts detected."
-        )
-        sow_md = (
-            f"# 4-Week Statement of Work — {intake.client_name}\n\n"
-            f"## Objective\n{intake.executive_objective}\n\n"
-            f"## Architectural Constraint Resolutions\n{conflict_md}\n\n"
-            f"## Infrastructure Sizing & Monthly Run-Rate\n"
-            f"- **Compute:** {bom.inference_gpu_count}x {bom.inference_gpu_type} "
-            f"({bom.total_vram_gb} GB VRAM, projected TTFT p99 `{bom.projected_ttft_p99_ms}ms`)\n"
-            f"- **Storage:** {bom.pgvector_storage_gb} GB RLS Vector DB + "
-            f"{bom.clickhouse_telemetry_storage_gb} GB FinOps OLAP\n"
-            f"- **Estimated Run-Rate:** USD {bom.estimated_monthly_infra_usd:,.2f}/month\n"
-            f"- **Monte Carlo Schedule:** p50 `{mc_risk['p50_business_days']}` days / "
-            f"p90 `{mc_risk['p90_business_days']}` days\n"
-        )
-
         return GeneratedSOWPackage(
             client_name=intake.client_name,
             selected_aegis_modules=sorted_modules,
             conflicts_resolved=conflicts,
             bom=bom,
-            threat_model=threats,
-            four_week_plan=plan,
+            threat_model=self._build_threat_model(),
+            four_week_plan=self._build_four_week_plan(),
             mermaid_architecture_diagram=diagram,
-            sow_markdown=sow_md,
+            sow_markdown=self._render_sow_markdown(intake, conflicts, bom, mc_risk),
             oscal_ssp_json=oscal,
             eu_ai_act_dossier=eu_dossier,
             gitops_helm_values_yaml=helm_yaml,

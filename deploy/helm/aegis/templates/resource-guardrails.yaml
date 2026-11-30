@@ -1,0 +1,40 @@
+{{- if .Values.resourceGuardrails.enabled }}
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: {{ .Release.Name }}-namespace-quota
+  labels:
+    app.kubernetes.io/name: aegis
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: aegis-platform
+spec:
+  hard:
+    requests.cpu: {{ .Values.resourceGuardrails.quota.requestsCpu | default "32" | quote }}
+    requests.memory: {{ .Values.resourceGuardrails.quota.requestsMemory | default "48Gi" | quote }}
+    limits.cpu: {{ .Values.resourceGuardrails.quota.limitsCpu | default "64" | quote }}
+    limits.memory: {{ .Values.resourceGuardrails.quota.limitsMemory | default "96Gi" | quote }}
+    requests.nvidia.com/gpu: {{ if .Values.gpuInference.enabled }}{{ .Values.resourceGuardrails.quota.requestsGpu | default "4" | quote }}{{ else }}"0"{{ end }}
+    pods: {{ .Values.resourceGuardrails.quota.pods | default "64" | quote }}
+    persistentvolumeclaims: {{ .Values.resourceGuardrails.quota.persistentVolumeClaims | default "8" | quote }}
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: {{ .Release.Name }}-container-limits
+  labels:
+    app.kubernetes.io/name: aegis
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: aegis-platform
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: {{ .Values.resourceGuardrails.limitRange.defaultRequest.cpu | default "200m" }}
+        memory: {{ .Values.resourceGuardrails.limitRange.defaultRequest.memory | default "256Mi" }}
+      default:
+        cpu: {{ .Values.resourceGuardrails.limitRange.defaultLimit.cpu | default "1" | quote }}
+        memory: {{ .Values.resourceGuardrails.limitRange.defaultLimit.memory | default "512Mi" }}
+      max:
+        cpu: {{ .Values.resourceGuardrails.limitRange.maxLimit.cpu | default "16" | quote }}
+        memory: {{ .Values.resourceGuardrails.limitRange.maxLimit.memory | default "32Gi" }}
+{{- end }}

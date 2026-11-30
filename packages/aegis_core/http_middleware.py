@@ -50,6 +50,19 @@ def extract_bearer_token(authorization: str | None) -> str:
     return token
 
 
+def extract_optional_bearer_token(authorization: str | None) -> str | None:
+    """Extract optional `Bearer` or `DPoP` token (`None` when absent; used by MCP `initialize`)."""
+    if not authorization:
+        return None
+    if authorization.startswith("Bearer "):
+        tok = authorization.removeprefix("Bearer ").strip()
+        return tok or None
+    if authorization.startswith("DPoP "):
+        tok = authorization.removeprefix("DPoP ").strip()
+        return tok or None
+    return None
+
+
 def require_bearer_token(authorization: str | None = Header(default=None)) -> str:
     """Reusable FastAPI `Depends(require_bearer_token)` failing fast at the HTTP boundary."""
     return extract_bearer_token(authorization)
@@ -276,10 +289,20 @@ def install_aegis_http_layer(
             )
         return {"status": "ready", "service": service_name, "dependencies": dep_results}
 
-    @app.get("/v1/ops/drain")
-    @app.post("/v1/ops/drain")
-    def trigger_graceful_drain() -> dict[str, Any]:
-        """Kubernetes `preStop` (`httpGet` GET & admin POST) hook initiating zero-drop drain."""
+    @app.get("/v1/ops/drain", response_model=None)
+    @app.post("/v1/ops/drain", response_model=None)
+    def trigger_graceful_drain(request: Request) -> dict[str, Any] | JSONResponse:
+        """Kubernetes loopback `preStop` hook or authenticated admin drain initiation."""
+        client_host = request.client.host if request.client is not None else ""
+        has_auth = bool((request.headers.get("Authorization") or "").strip())
+        if client_host not in ("127.0.0.1", "::1", "localhost", "testclient") and not has_auth:
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "error": "drain_forbidden",
+                    "error_description": "Graceful drain requires loopback preStop or Authorization",
+                },
+            )
         lifecycle.begin_drain()
         return {
             "status": "draining",

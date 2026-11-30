@@ -9,7 +9,10 @@ metadata:
     app.kubernetes.io/part-of: aegis-platform
 spec:
   accessModes:
-    - ReadOnlyMany
+    - {{ .Values.gpuInference.weightsAccessMode | default "ReadWriteOnce" }}
+  {{- if .Values.gpuInference.storageClassName }}
+  storageClassName: {{ .Values.gpuInference.storageClassName | quote }}
+  {{- end }}
   resources:
     requests:
       storage: {{ .Values.gpuInference.weightsStorageGi | default "64Gi" }}
@@ -24,19 +27,38 @@ metadata:
     app.kubernetes.io/part-of: aegis-platform
 spec:
   replicas: {{ .Values.gpuInference.replicas | default 1 }}
+  revisionHistoryLimit: 10
+  progressDeadlineSeconds: 300
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app.kubernetes.io/name: vllm-awq-enclave
       app.kubernetes.io/instance: {{ .Release.Name }}
   template:
     metadata:
+      annotations:
+        sidecar.istio.io/rewriteAppHTTPProbers: "true"
+        checksum/config: {{ include (print $.Template.BasePath "/runtime-config-and-secrets.yaml") $ | sha256sum }}
       labels:
         app.kubernetes.io/name: vllm-awq-enclave
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/part-of: aegis-platform
     spec:
+      serviceAccountName: {{ .Release.Name }}-vllm-awq-enclave
       automountServiceAccountToken: false
       runtimeClassName: nvidia
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: vllm-awq-enclave
+              app.kubernetes.io/instance: {{ .Release.Name }}
       nodeSelector:
         aegis.io/accelerator: {{ .Values.gpuInference.acceleratorLabel | default "nvidia-l4" | quote }}
       tolerations:
@@ -47,6 +69,7 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
+        runAsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -66,6 +89,8 @@ spec:
             - name: http
               containerPort: 8000
           env:
+            - name: HOME
+              value: "/tmp"
             - name: HF_HUB_OFFLINE
               value: "1"
             - name: TRANSFORMERS_OFFLINE
@@ -74,19 +99,31 @@ spec:
             - name: weights-vol
               mountPath: /mnt/models
               readOnly: true
+            - name: tmp-dir
+              mountPath: /tmp
+            - name: dshm
+              mountPath: /dev/shm
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            failureThreshold: 36
+            periodSeconds: 5
           readinessProbe:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 20
             periodSeconds: 10
+            timeoutSeconds: 3
           livenessProbe:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 30
             periodSeconds: 15
+            timeoutSeconds: 3
           securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
@@ -105,6 +142,13 @@ spec:
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-vllm-weights-pvc
             readOnly: true
+        - name: tmp-dir
+          emptyDir:
+            sizeLimit: {{ .Values.gpuInference.tmpSizeLimit | default "64Mi" }}
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Gi
 ---
 apiVersion: v1
 kind: Service
@@ -113,6 +157,7 @@ metadata:
   labels:
     app.kubernetes.io/name: vllm-awq-enclave
     app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: aegis-platform
 spec:
   type: ClusterIP
   selector:

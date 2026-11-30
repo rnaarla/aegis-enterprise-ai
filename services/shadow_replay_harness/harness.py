@@ -5,9 +5,14 @@ from __future__ import annotations
 import re
 from typing import Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
-from aegis_core.models import HistoricalSupportTicket
+from aegis_core.models import (
+    HistoricalSupportTicket,
+)
+from aegis_core.models import (
+    ShadowReplaySummary as ShadowReplaySummary,
+)
 from shadow_replay_harness.specifications import (
     BlockedSAPVendorSnapshotSpec,
     ExceedsExecutivePOGateSpec,
@@ -30,22 +35,6 @@ class ShadowToolCall(BaseModel):
     tool_name: str
     vendor_id: str | None = None
     amount_usd: float | None = None
-
-
-class ShadowReplaySummary(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    prompt_version_id: str
-    total_tickets: int
-    passed_tickets: int
-    trajectory_accuracy: float
-    accuracy_ci99_lower: float = 0.0
-    slice_accuracies: dict[str, float] = Field(default_factory=dict)
-    fault_localization_counts: dict[str, int] = Field(default_factory=dict)
-    policy_violations: int
-    temporal_leakage_detected: bool
-    live_erp_writes_attempted: int
-    release_gate_passed: bool
 
 
 class ShadowAgentPort(Protocol):
@@ -133,6 +122,22 @@ class ShadowReplayHarness:
         self._min_accuracy = min_accuracy_threshold
         self._max_violations = max_policy_violations
         self.dark_traffic_mirror = DarkTrafficShadowMirror()
+
+    def evaluate_prompt_candidate(
+        self,
+        *,
+        prompt_version_id: str,
+        system_prompt: str,
+        tickets: list[HistoricalSupportTicket],
+        agent: ShadowAgentPort | None = None,
+    ) -> ShadowReplaySummary:
+        """Information-Expert entrypoint satisfying `ShadowEvaluationPort` without caller coupling."""
+        return self.run_suite(
+            prompt_version_id=prompt_version_id,
+            system_prompt=system_prompt,
+            tickets=tickets,
+            agent=agent if agent is not None else PolicyGuidedShadowAgent(),
+        )
 
     def run_suite(
         self,

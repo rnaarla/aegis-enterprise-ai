@@ -32,6 +32,7 @@ class BoundedPostgresPool:
         *,
         max_connections: int = 16,
         acquire_timeout_seconds: float = 5.0,
+        connect_timeout_seconds: int = 5,
         statement_timeout_ms: int = 2_000,
     ) -> None:
         if max_connections < 1:
@@ -39,6 +40,7 @@ class BoundedPostgresPool:
         self._dsn = dsn
         self._max = max_connections
         self._timeout = acquire_timeout_seconds
+        self._connect_timeout = max(1, connect_timeout_seconds)
         self.statement_timeout_ms = statement_timeout_ms
         self._idle: queue.LifoQueue[psycopg.Connection[Any]] = queue.LifoQueue(
             maxsize=max_connections
@@ -66,7 +68,7 @@ class BoundedPostgresPool:
                 try:
                     candidate = self._idle.get_nowait()
                 except queue.Empty:
-                    conn = psycopg.connect(self._dsn)
+                    conn = psycopg.connect(self._dsn, connect_timeout=self._connect_timeout)
                     break
                 if not candidate.closed and not candidate.broken:
                     conn = candidate

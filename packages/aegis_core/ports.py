@@ -13,12 +13,15 @@ from aegis_core.models import (
     AuditEventType,
     AuditRecord,
     DelegatedTokenClaims,
+    DepartmentROIReport,
     DocumentChunk,
+    HistoricalSupportTicket,
     HumanPrincipal,
     JSONRPCRequest,
     ReBACGroupHierarchyEdge,
     ReBACTuple,
     ScoredChunk,
+    ShadowReplaySummary,
     TokenExchangeRequest,
     TokenExchangeResponse,
 )
@@ -231,4 +234,26 @@ class ReBACDirectoryStorePort(Protocol):
         ...
 
     def remove_subject_grants(self, *, tenant_id: str, subject_id: str) -> None:
+        ...
+
+
+@runtime_checkable
+class ShadowEvaluationPort(Protocol):
+    """Port decoupling Control Plane prompt gates (P12) from concrete Shadow Harness (P10)."""
+
+    def evaluate_prompt_candidate(
+        self,
+        *,
+        prompt_version_id: str,
+        system_prompt: str,
+        tickets: list[HistoricalSupportTicket],
+    ) -> ShadowReplaySummary:
+        ...
+
+
+@runtime_checkable
+class FinOpsReportPort(Protocol):
+    """Port decoupling Control Plane executive dashboards (P12) from FinOps Engine (P9)."""
+
+    def department_roi_reports(self, tenant_id: str) -> list[DepartmentROIReport]:
         ...

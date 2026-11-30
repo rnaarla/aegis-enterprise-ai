@@ -1,0 +1,14 @@
+# =============================================================================
+# Azure US Government Remote State Backend Example (`backend.hcl`)
+# Uses native Azure Storage Blob lease locking + Entra ID OIDC/MSI authentication
+# and Key Vault HSM Customer-Managed Key encryption in `usgovvirginia`.
+# Initialize with:
+#   terraform init -backend-config=backend.hcl
+# =============================================================================
+
+resource_group_name  = "rg-aegis-azgov-tfstate"
+storage_account_name = "staegisazgovtfstate01"
+container_name       = "tfstate-locked"
+key                  = "enclaves/azure-gov-il5/terraform.tfstate"
+environment          = "usgovernment"
+use_azuread_auth     = true

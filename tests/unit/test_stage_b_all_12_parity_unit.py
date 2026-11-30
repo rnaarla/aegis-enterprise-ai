@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 import pytest
 from deploy.etl.airflow_dags.aegis_legacy_etl_dag import build_aegis_legacy_etl_dag_spec
+from enterprise_twin.in_memory_redis import InMemoryRedisDouble
 from enterprise_twin.soap_erp_mock.sap_soap_server import LegacySAPSoapTwin
 from fastapi.testclient import TestClient
 from scripts.run_vpc_chaos_gameday import run_vpc_chaos_gameday
@@ -427,17 +428,7 @@ def test_stage1_scim_users_crud_and_mcp_granular_tool_scopes() -> None:
 
 
 def test_stage_b_multi_replica_redis_pii_vault_and_wal_budget(tmp_path: Path) -> None:
-    class _SharedRedisKV:
-        def __init__(self) -> None:
-            self.data: dict[str, str] = {}
-
-        def get(self, key: str) -> str | None:
-            return self.data.get(key)
-
-        def setex(self, key: str, _ttl: int, val: str) -> None:
-            self.data[key] = val
-
-    redis_kv = _SharedRedisKV()
+    redis_kv = InMemoryRedisDouble()
     kek = b"k" * 32
     pod1_vault = EnvelopeEncryptedPIIVault(kek, shared_kv_client=redis_kv)
     pod2_vault = EnvelopeEncryptedPIIVault(kek, shared_kv_client=redis_kv)
@@ -453,7 +444,7 @@ def test_stage_b_multi_replica_redis_pii_vault_and_wal_budget(tmp_path: Path) ->
     )
 
     # Zero plaintext PII stored in Redis
-    raw_redis_blob = " ".join(redis_kv.data.values())
+    raw_redis_blob = " ".join(redis_kv.kv_values_snapshot())
     assert "Elena Vance" not in raw_redis_blob
     assert "4532-0151-1283-0366" not in raw_redis_blob
 
