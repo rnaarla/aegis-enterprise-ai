@@ -14,17 +14,18 @@ live PostgreSQL 18 `FORCE ROW LEVEL SECURITY` (`pg_rls_dsn`):
 
 from __future__ import annotations
 
+import importlib
 import re
 import socket
 import threading
 import time
+from types import TracebackType
+from typing import Any, Protocol
 
 import httpx
 import pytest
 import uvicorn
 from lxml import etree
-from playwright.sync_api import Browser, Page, Playwright, sync_playwright
-from playwright.sync_api import Error as PlaywrightError
 
 from aegis_core.settings import AegisServiceSettings
 from runtime_host.bootstrap import create_service_app_from_env
@@ -34,13 +35,54 @@ pytestmark = pytest.mark.system
 _EXTERNAL_URL_RE = re.compile(r"https?://", re.IGNORECASE)
 
 
+class _LocatorLike(Protocol):
+    def count(self) -> int: ...
+    def is_visible(self) -> bool: ...
+
+
+class _PageLike(Protocol):
+    def goto(self, url: str, *, wait_until: str = ...) -> Any: ...
+    def wait_for_function(self, expression: str) -> Any: ...
+    def wait_for_selector(self, selector: str) -> Any: ...
+    def locator(self, selector: str) -> _LocatorLike: ...
+    def click(self, selector: str) -> None: ...
+
+
+class _BrowserContextLike(Protocol):
+    def new_page(self) -> _PageLike: ...
+
+
+class _BrowserLike(Protocol):
+    def new_context(self, *, viewport: dict[str, int]) -> _BrowserContextLike: ...
+    def close(self) -> None: ...
+
+
+class _ChromiumLauncherLike(Protocol):
+    def launch(self, **kwargs: Any) -> _BrowserLike: ...
+
+
+class _PlaywrightLike(Protocol):
+    @property
+    def chromium(self) -> _ChromiumLauncherLike: ...
+
+
+class _PlaywrightManagerLike(Protocol):
+    def __enter__(self) -> _PlaywrightLike: ...
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> bool | None: ...
+
+
 def _allocate_free_tcp_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
 
 
-def _drive_headless_chromium_six_step_journey(page: Page, base_url: str) -> None:
+def _drive_headless_chromium_six_step_journey(page: _PageLike, base_url: str) -> None:
     """Drive real headless Chromium clicks across all 6 Guided Buyer Workbench steps."""
     page.goto(f"{base_url}/ui", wait_until="networkidle")
 
@@ -224,20 +266,45 @@ def _verify_dom_js_and_six_step_contracts_over_httpx(base_url: str) -> None:
         assert cli.post("/v1/demo/reset").json()["reset"] is True
 
 
-def _launch_available_headless_chromium(pw: Playwright) -> Browser | None:
+def _launch_available_headless_chromium(
+    pw: _PlaywrightLike,
+    playwright_error_cls: type[BaseException],
+) -> _BrowserLike | None:
     """Launch Playwright bundled headless Chromium or system Chrome; return None if absent on CI."""
     missing_markers = ("Executable doesn't exist", "playwright install", "is not found")
     try:
         return pw.chromium.launch(headless=True)
-    except PlaywrightError as first_exc:
+    except playwright_error_cls as first_exc:
         if not any(m in str(first_exc) for m in missing_markers):
             raise
     try:
         return pw.chromium.launch(channel="chrome", headless=True)
-    except PlaywrightError as second_exc:
+    except playwright_error_cls as second_exc:
         if not any(m in str(second_exc) for m in missing_markers):
             raise
         return None
+
+
+def _try_run_headless_chromium(base_url: str) -> bool:
+    """Run optional Playwright Chromium E2E when `playwright` and browser binaries exist."""
+    try:
+        pw_mod: Any = importlib.import_module("playwright.sync_api")
+    except ModuleNotFoundError:
+        return False
+
+    playwright_error_cls: type[BaseException] = pw_mod.Error
+    manager: _PlaywrightManagerLike = pw_mod.sync_playwright()
+    with manager as pw:
+        browser = _launch_available_headless_chromium(pw, playwright_error_cls)
+        if browser is None:
+            return False
+        try:
+            context = browser.new_context(viewport={"width": 1440, "height": 900})
+            page = context.new_page()
+            _drive_headless_chromium_six_step_journey(page, base_url)
+            return True
+        finally:
+            browser.close()
 
 
 def test_playwright_browser_ui_e2e_with_ci_resilient_dom_contract_fallback(
@@ -270,17 +337,7 @@ def test_playwright_browser_ui_e2e_with_ci_resilient_dom_contract_fallback(
             time.sleep(0.05)
         assert ready is True, f"Timed out waiting for demo-workbench at {base_url}"
 
-        chromium_executed = False
-        with sync_playwright() as pw:
-            browser = _launch_available_headless_chromium(pw)
-            if browser is not None:
-                try:
-                    context = browser.new_context(viewport={"width": 1440, "height": 900})
-                    page = context.new_page()
-                    _drive_headless_chromium_six_step_journey(page, base_url)
-                    chromium_executed = True
-                finally:
-                    browser.close()
+        chromium_executed = _try_run_headless_chromium(base_url)
 
         # Verify zero-CDN air-gap static bundle & DOM contracts (serves as CI fallback when
         # headless Chromium binary is absent AND complements browser execution when present)
