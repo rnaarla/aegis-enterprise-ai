@@ -1,6 +1,7 @@
 # Changelog
 
 All notable changes to **Aegis Enterprise AI** are documented in this file.
+For the complete commit-by-commit chronological engineering ledger (`RN-001` through `RN-016`) with exact timestamps, diff statistics, rationale, and CI/Release provenance, see [`docs/RELEASE_NOTES.md`](docs/RELEASE_NOTES.md).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
