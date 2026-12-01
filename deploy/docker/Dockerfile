@@ -5,7 +5,7 @@
 #   - prod-runtime : Hardened production image (excludes enterprise_twin & tests)
 #   - demo-twin    : Synthetic PoV sandbox image extending prod-runtime
 # =============================================================================
-FROM python:3.13-slim-bookworm AS builder
+FROM python:3.15-slim-bookworm AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -23,7 +23,7 @@ RUN python -m venv /opt/aegis-venv && \
 # -----------------------------------------------------------------------------
 # Production Runtime Target (Fail-Closed: Twin Disabled, Rootless UID/GID 65532)
 # -----------------------------------------------------------------------------
-FROM python:3.13-slim-bookworm AS prod-runtime
+FROM python:3.15-slim-bookworm AS prod-runtime
 
 RUN apt-get update && \
     apt-get upgrade -y && \
