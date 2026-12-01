@@ -1,4 +1,4 @@
-.PHONY: help typecheck typecheck-py typecheck-ts lint test test-unit test-integration test-system test-load test-ts benchmark verify-design-partner gameday-chaos demo-ciso demo-all-12 helm-lint tf-validate verify-all
+.PHONY: help demo demo-check demo-docker demo-docker-down typecheck typecheck-py typecheck-ts lint test test-unit test-integration test-system test-load test-ts benchmark verify-design-partner gameday-chaos demo-ciso demo-all-12 helm-lint tf-validate verify-all
 
 PYTHON ?= .venv/bin/python
 MYPY ?= .venv/bin/mypy
@@ -12,6 +12,10 @@ PYTHONPATH := packages:services:enterprise:.
 
 help:
 	@echo "Aegis Enterprise AI — Open-Core Reference Platform & Design-Partner Enclave"
+	@echo "  make demo                  Launch 1-command zero-Docker Guided Buyer Demo (/ui)"
+	@echo "  make demo-check            Run in-process FastAPI smoke check for Guided Buyer Demo"
+	@echo "  make demo-docker           Boot full-stack Docker demo (pgvector FORCE RLS + Redis + /ui)"
+	@echo "  make demo-docker-down      Stop full-stack Docker demo and remove ephemeral volumes"
 	@echo "  make typecheck             Run mypy --strict (Python) AND tsc --noEmit (TypeScript)"
 	@echo "  make lint                  Run ruff static & Bandit security linter across all Python modules"
 	@echo "  make helm-lint             Validate all 4 Helm chart profiles (incl. GPU design-partner)"
@@ -20,6 +24,18 @@ help:
 	@echo "  make verify-design-partner Boot all 8 Helm services in production mode against Postgres RLS"
 	@echo "  make test                  Run all Python tiers (>=95% coverage gate) + TypeScript suite"
 	@echo "  make verify-all            Run all static analyzers, IaC validators, smoke gates & tests"
+
+demo:
+	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m scripts.start_demo
+
+demo-check:
+	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m scripts.start_demo --smoke-check
+
+demo-docker:
+	docker compose -f deploy/docker-compose.demo.yml up --build
+
+demo-docker-down:
+	docker compose -f deploy/docker-compose.demo.yml down -v
 
 typecheck-py:
 	PYTHONPATH=$(PYTHONPATH) $(MYPY) --strict packages services enterprise enterprise_twin benchmarks scripts tests

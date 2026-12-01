@@ -1,15 +1,33 @@
 # Aegis Enterprise AI — Open-Core Zero-Trust Agent Runtime & Design-Partner Enclave
 
 [![Aegis Zero-Trust CI](https://github.com/rnaarla/aegis-enterprise-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/rnaarla/aegis-enterprise-ai/actions/workflows/ci.yml)
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/rnaarla/aegis-enterprise-ai?quickstart=1)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B%20%7C%20mypy%20--strict-blue)
 ![TypeScript 6.0](https://img.shields.io/badge/typescript-6.0%20strict-3178c6)
 ![PostgreSQL FORCE RLS](https://img.shields.io/badge/postgresql-FORCE%20RLS%20%2B%20Zanzibar%20CTE-336791)
 ![Open-Core License](https://img.shields.io/badge/license-Apache--2.0%20Core%20%2B%20Enterprise-informational)
 
-**Aegis Enterprise AI** is an open-core reference architecture, security control plane, and single-tenant design-partner enclave spanning **12 bounded-context enterprise AI modules**.
+**Aegis Enterprise AI** is an open-core reference architecture, Zero-Trust agent control plane, and single-tenant design-partner enclave spanning **12 bounded-context enterprise AI modules**. It is architected to evaluate and deploy as a **standalone customer-hosted AI governance platform**, a **modular M&A security/orchestration bolt-on**, or a **repeatable 4-week pilot foundation** for operating partners and technical services teams.
 
 * **Self-Contained Proof-of-Value Mode (`values-demo.yaml` / `AEGIS_DEMO_TWIN_ENABLED=true`):** Boots an isolated **Meridian Global Financial** digital twin (OIDC/SAML 2.0 test IdP, SAP SOAP 1.2 simulator, `CP037`/`CP1140` `RECFM=VB` COBOL streams, ISO 20022 `pacs.008` wires, multi-clearance corpus, and 500 historical tickets) for deterministic local evaluation and CI verification.
 * **Single-Tenant Design-Partner Enclave (`values-design-partner.yaml` / `deploy/terraform/design_partner_aws_vpc/`):** Wires all 8 containerized FastAPI services (`AEGIS_DEMO_TWIN_ENABLED=false`) to private AWS EKS (`g6.xlarge` NVIDIA L4 GPU pool for `vLLM`), Multi-AZ RDS PostgreSQL (`FORCE ROW LEVEL SECURITY`), ElastiCache Redis 7 (TLS JTI revocation & cross-pod DPoP replay store), AWS KMS, and external OIDC JWKS endpoints.
+
+---
+
+## One-Click Guided Buyer & Operating-Partner Demo
+
+Evaluate all 12 modules interactively in your browser (`/ui`) with **zero external API keys or `.env` setup**. Every screen discloses what executes against live kernel primitives versus what is simulated by the Meridian twin; see [`docs/DEMO_WALKTHROUGH.md`](docs/DEMO_WALKTHROUGH.md) for the **8–10 minute presenter script** and **honest boundary disclosure table**.
+
+```bash
+# Option A — Zero-Docker 1-command launcher (auto-starts Unix-socket Postgres FORCE RLS if initdb is present, else disclosed In-Memory Fallback)
+make demo          # Opens http://127.0.0.1:8080/ui  (run `make demo-check` for a 2s JSON smoke preflight)
+
+# Option B — Full-Stack Docker Compose (pgvector PG17 with NOBYPASSRLS runtime role + Redis 7.4 + rootless UID 65532 workbench)
+make demo-docker   # Opens http://127.0.0.1:8080/ui  (tear down cleanly with `make demo-docker-down`)
+```
+
+* **Cloud Sandboxes:** Launch in [GitHub Codespaces](https://codespaces.new/rnaarla/aegis-enterprise-ai?quickstart=1) (`.devcontainer/devcontainer.json`), deploy a zero-key preview via [Render Blueprint](https://render.com/deploy?repo=https://github.com/rnaarla/aegis-enterprise-ai) ([`render.yaml`](render.yaml)), or deploy on Railway ([`railway.json`](railway.json)).
+* **Instant State Reset:** Click **Reset Demo State** in `/ui` or call `POST /v1/demo/reset` between sessions.
 
 ---
 

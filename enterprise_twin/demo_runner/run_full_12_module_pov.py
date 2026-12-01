@@ -311,7 +311,7 @@ def run_all_12_projects_live() -> None:
         print(
             f"[P09 PASS] Dept FinOps & ROI Engine  | Dept={roi_cards[0].cost_center} "
             f"Spend=${roi_cards[0].total_ai_spend_usd:.2f} NetROI=${roi_cards[0].net_roi_usd:,.2f} "
-            f"({roi_cards[0].roi_multiple}x)"
+            f"({roi_cards[0].roi_multiple}x) (illustrative formula on synthetic events)"
         )
 
         # P10: 500-Ticket Historical Shadow Replay Harness
@@ -388,7 +388,10 @@ def run_all_12_projects_live() -> None:
         )
 
         print("=" * 98)
-        print(" ALL 12 ENTERPRISE AI MODULES VERIFIED END-TO-END — READY FOR F500 POV & DAY-1 CUTOVER")
+        print(
+            " ALL 12 MODULES VERIFIED IN SELF-CONTAINED MERIDIAN TWIN POV "
+            "(CUSTOMER VPC CUTOVER REQUIRES EXTERNAL IDP/ERP/INFRA INTEGRATION)"
+        )
         print("=" * 98)
 
 

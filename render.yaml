@@ -1,0 +1,19 @@
+# Render Blueprint — One-Click Guided Buyer Demo Sandbox
+# Builds the final `demo-twin` stage in `deploy/docker/Dockerfile` (rootless UID 65532)
+# and binds dynamically to Render's injected `$PORT`. Runs in disclosed In-Memory
+# Fallback mode unless `AEGIS_POSTGRES_DSN` and `AEGIS_REDIS_URL` are attached.
+services:
+  - type: web
+    name: aegis-buyer-demo
+    runtime: docker
+    dockerfilePath: ./deploy/docker/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: AEGIS_ENVIRONMENT
+        value: demo
+      - key: AEGIS_DEMO_TWIN_ENABLED
+        value: "true"
+      - key: AEGIS_SERVICE_NAME
+        value: demo-workbench

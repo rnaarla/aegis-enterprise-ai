@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fastapi import Depends, FastAPI, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from admin_control_plane.canary_and_governance import (
@@ -122,6 +122,15 @@ def create_admin_control_plane_app(svc: ControlPlaneService) -> FastAPI:
     @app.get("/ui", response_class=HTMLResponse)
     def render_portal_ui() -> HTMLResponse:
         return HTMLResponse(content=_PORTAL_HTML_PATH.read_text(encoding="utf-8"), status_code=200)
+
+    @app.get("/ui/assets/{asset_name}", include_in_schema=False)
+    def render_portal_asset(asset_name: str) -> Response:
+        allowed = {"demo_styles.css": "text/css; charset=utf-8", "demo_app.js": "application/javascript; charset=utf-8"}
+        media_type = allowed.get(asset_name)
+        asset_path = _PORTAL_HTML_PATH.parent / "assets" / asset_name
+        if media_type is None or not asset_path.is_file():
+            return JSONResponse(status_code=404, content={"error": "asset_not_found"})
+        return Response(content=asset_path.read_text(encoding="utf-8"), media_type=media_type)
 
     @app.post("/v1/admin/prompts", response_model=None)
     def draft_prompt(

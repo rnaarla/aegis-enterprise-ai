@@ -98,6 +98,12 @@ export class AegisAdminPortalClient {
     });
   }
 
+  public async fetchFinOpsDashboard(): Promise<readonly DepartmentROICard[]> {
+    return this.requestJson<readonly DepartmentROICard[]>("/v1/admin/finops", {
+      method: "GET",
+    });
+  }
+
   public async getRuntimeConfig(): Promise<RuntimeTenantConfigView> {
     return this.requestJson<RuntimeTenantConfigView>("/v1/admin/config", {
       method: "GET",

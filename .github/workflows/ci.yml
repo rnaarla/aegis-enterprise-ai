@@ -87,10 +87,12 @@ jobs:
           terraform -chdir=deploy/terraform/design_partner_aws_vpc init -backend=false -input=false
           terraform -chdir=deploy/terraform/design_partner_aws_vpc validate
 
-      - name: Verify Hardened Rootless Production Container Build (prod-runtime)
+      - name: Verify Hardened Rootless Production & One-Click Demo Container Builds
         run: |
           docker build --target prod-runtime -f deploy/docker/Dockerfile . -t aegis-enterprise-ai:ci-prod
           docker run --rm --entrypoint python aegis-enterprise-ai:ci-prod -c "import importlib.util, os; assert os.getuid() == 65532; assert os.environ.get('AEGIS_DEMO_TWIN_ENABLED') == 'false'; assert importlib.util.find_spec('enterprise_twin') is None; import aegis_core, runtime_host.bootstrap"
+          docker build --target demo-twin -f deploy/docker/Dockerfile . -t aegis-enterprise-ai:ci-demo
+          docker run --rm -v /tmp:/tmp --entrypoint python aegis-enterprise-ai:ci-demo -c "import os; from fastapi.testclient import TestClient; from runtime_host.bootstrap import create_service_app_from_env; assert os.getuid() == 65532; assert os.environ.get('AEGIS_SERVICE_NAME') == 'demo-workbench'; c = TestClient(create_service_app_from_env()); assert c.get('/ui').status_code == 200; assert c.get('/v1/demo/overview').status_code == 200"
 
       - name: Verify Design-Partner 8-Service Production Boot, VPC Chaos GameDay & 3-Tier Suite (>=95% Coverage)
         run: |

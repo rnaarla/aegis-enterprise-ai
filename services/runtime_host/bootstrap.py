@@ -37,6 +37,8 @@ _CANONICAL_SERVICE_ALIASES: dict[str, str] = {
     "finops-telemetry": "finops-telemetry",
     "admin-portal": "admin-control-plane",
     "admin-control-plane": "admin-control-plane",
+    "demo": "demo-workbench",
+    "demo-workbench": "demo-workbench",
 }
 
 
@@ -73,6 +75,11 @@ def create_service_app_from_env(
     target = _CANONICAL_SERVICE_ALIASES.get(raw_target)
     if target is None:
         raise ValueError(f"Unknown AEGIS_SERVICE_NAME: {raw_target!r}")
+
+    if target == "demo-workbench":
+        from runtime_host.demo_workbench import build_demo_workbench_app
+
+        return build_demo_workbench_app(settings)
 
     _enforce_production_prerequisites(
         settings, redis_client_override=redis_client_override, idp_override=idp_override

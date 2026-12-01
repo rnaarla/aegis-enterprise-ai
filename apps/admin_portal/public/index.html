@@ -3,125 +3,661 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Aegis Enterprise AI — V2 Self-Serve IT Control Plane &amp; SRE Governance</title>
+  <title>Aegis Enterprise AI — Buyer Diligence, Architecture &amp; Operating-Value Workbench</title>
   <style>
+    /* Minimal air-gap critical fallback if /ui/assets/demo_styles.css is not mounted on standalone server */
     :root {
-      --bg: #0b0f19;
-      --panel: #131a2a;
-      --border: #243049;
-      --text: #e6edf7;
-      --muted: #8b9bb4;
-      --accent: #38bdf8;
-      --ok: #34d399;
+      color-scheme: dark;
+      --bg: #070b14;
+      --panel: #0f172a;
+      --border: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
     }
-    * { box-sizing: border-box; font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    body { margin: 0; background: var(--bg); color: var(--text); padding: 24px; }
-    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 24px; }
-    .badge { background: rgba(52, 211, 153, 0.14); color: var(--ok); border: 1px solid var(--ok); padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px; }
-    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px; }
-    h1 { font-size: 20px; margin: 0; }
-    h2 { font-size: 14px; margin: 0 0 12px 0; color: var(--accent); text-transform: uppercase; letter-spacing: 0.05em; }
-    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-    input, textarea, select { width: 100%; background: #090d16; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; font-size: 13px; }
-    button { background: var(--accent); color: #06121d; border: none; border-radius: 6px; padding: 8px 14px; font-weight: 700; cursor: pointer; font-size: 13px; margin-right: 6px; }
-    pre { background: #090d16; border: 1px solid var(--border); border-radius: 6px; padding: 10px; overflow-x: auto; font-size: 12px; color: var(--muted); }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    [hidden] { display: none !important; }
   </style>
+  <link rel="stylesheet" href="/ui/assets/demo_styles.css" />
+  <script src="/ui/assets/demo_app.js" defer></script>
 </head>
 <body>
-  <header>
-    <div>
-      <h1>Aegis Enterprise AI — Self-Serve Customer IT Control Plane (V2)</h1>
-      <small style="color: var(--muted)">Zero-CDN Air-Gap UI | Progressive Canary SLO Rollback | Two-Person Rule KMS | Zero-Plaintext Explain | WORM SIEM</small>
+  <!-- Persistent Institutional Disclosure & Control Header -->
+  <header class="workbench-header" role="banner">
+    <div class="header-top-row">
+      <div class="brand-cluster">
+        <div class="brand-emblem" aria-hidden="true">AEGIS</div>
+        <div>
+          <h1 class="brand-title">Aegis Enterprise AI &mdash; Buyer Diligence, Architecture &amp; Operating-Value Workbench</h1>
+          <p class="brand-subtitle">
+            Zero-CDN Air-Gap Cockpit &middot; Meridian Synthetic Reference Twin &middot; Honest Technical Diligence &amp; 30/60/90 Operating Planner
+          </p>
+        </div>
+      </div>
+
+      <div class="header-walkthrough-cta">
+        <button type="button" id="btn-start-walkthrough" class="btn btn-primary" data-action="start-walkthrough">
+          &#9654; Start 8-Min Guided Walkthrough
+        </button>
+        <button type="button" id="btn-reset-demo" class="btn btn-ghost-danger" data-action="reset-demo">
+          &#8635; Reset Demo State
+        </button>
+      </div>
     </div>
-    <span class="badge">FORCE RLS + FIDO2 + WORM ACTIVE</span>
+
+    <div class="status-pill-bar" id="header-status-pills" aria-live="polite">
+      <span class="status-pill pill-slate" id="pill-environment" title="Active execution mode">
+        <span class="pill-dot"></span>
+        <span id="pill-environment-text">Environment: Probing Runtime&hellip;</span>
+      </span>
+
+      <span class="status-pill pill-slate" id="pill-storage" title="Data-plane storage backend disclosure">
+        <span class="pill-dot"></span>
+        <span id="pill-storage-text">Data Plane: Probing Storage&hellip;</span>
+      </span>
+
+      <button
+        type="button"
+        id="btn-license-toggle"
+        class="status-pill pill-interactive pill-sky"
+        data-action="toggle-license"
+        title="Toggle offline Enterprise V3 entitlement to compare HTTP 402 gating vs. unlocked GraphRAG &amp; Automated Runbooks"
+      >
+        <span class="pill-dot"></span>
+        <span id="btn-license-toggle-text">Edition: Apache-2.0 Community Core &middot; Enable Demo Enterprise V3 License</span>
+      </button>
+
+      <span class="status-pill pill-emerald" id="pill-audit-chain" title="Cryptographic SHA-256 hash-chained audit ledger status">
+        <span class="pill-dot"></span>
+        <span id="pill-audit-chain-text">Audit Chain: Verifying&hellip;</span>
+      </span>
+    </div>
   </header>
 
-  <div class="grid">
-    <section class="card">
-      <h2>1. Delegated Admin Session &amp; WORM Export</h2>
-      <label for="jwt-input">RFC 8693 Delegated Bearer/DPoP JWT (`at+jwt`)</label>
-      <input id="jwt-input" type="password" placeholder="Paste 5-minute delegated admin JWT..." />
-      <button type="button" onclick="refreshPortal()">Load Traces &amp; FinOps</button>
-      <button type="button" onclick="exportWorm()">Export Signed WORM SIEM</button>
-    </section>
-
-    <section class="card">
-      <h2>2. Prompt Rollout &amp; Progressive Canary</h2>
-      <label for="prompt-input">Candidate System Prompt</label>
-      <textarea id="prompt-input" rows="3">Enforce MNPI clearance strictly, block SPERR=X SAP vendors, and route POs exceeding USD 50,000 to Temporal Gate.</textarea>
-      <select id="canary-pct">
-        <option value="10">10% Canary Stage</option>
-        <option value="50">50% Canary Stage</option>
-        <option value="100">100% Full Cutover</option>
-      </select>
-      <button type="button" onclick="draftAndCanary()">Draft &amp; Stage Canary</button>
-      <pre id="prompt-status">Awaiting candidate promotion...</pre>
-    </section>
-
-    <section class="card">
-      <h2>3. Zero-Plaintext Policy Explain-Plan</h2>
-      <label for="exp-sub">Subject ID</label>
-      <input id="exp-sub" value="marcus.chen" />
-      <label for="exp-doc">Target Document ID</label>
-      <input id="exp-doc" value="doc-ma-chronos" />
-      <button type="button" onclick="explainAccess()">Simulate RLS / Ethical-Wall Trace</button>
-      <pre id="explain-status">Zero document plaintext is ever returned.</pre>
-    </section>
-
-    <section class="card">
-      <h2>4. OpenTelemetry Waterfall, FinOps &amp; WORM</h2>
-      <div id="traces-container"><pre>Authenticate above to inspect live traces &amp; ROI.</pre></div>
-    </section>
+  <!-- Standalone admin-control-plane HTTP 404 Graceful Fallback Banner -->
+  <div id="standalone-fallback-banner" class="alert-banner alert-amber container-wrap" role="status" hidden>
+    <div class="alert-title">Standalone <code>admin-control-plane</code> Service Mode Detected (<code>/v1/demo/overview</code> returned HTTP 404)</div>
+    <p class="alert-body">
+      This browser session is connected directly to the standalone <strong>Admin Control Plane</strong> service rather than the full
+      <strong>Demo Workbench</strong> synthetic twin. Buyer walkthrough endpoints (<code>/v1/demo/*</code>) are intentionally absent in
+      standalone production-style service mode. The <strong>Live IT Admin Control Plane</strong> drawer in Step 6 has been opened automatically below.
+    </p>
   </div>
 
-  <script>
-    function authHeaders() {
-      const tok = document.getElementById('jwt-input').value.trim();
-      return { 'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json' };
-    }
-    async function draftAndCanary() {
-      const statusEl = document.getElementById('prompt-status');
-      const prompt = document.getElementById('prompt-input').value;
-      const pct = parseInt(document.getElementById('canary-pct').value, 10);
-      const draftResp = await fetch('/v1/admin/prompts', {
-        method: 'POST', headers: authHeaders(), body: JSON.stringify({ system_prompt: prompt })
-      });
-      const draft = await draftResp.json();
-      if (!draftResp.ok) { statusEl.textContent = JSON.stringify(draft, null, 2); return; }
-      const canResp = await fetch('/v1/admin/canary', {
-        method: 'POST', headers: authHeaders(),
-        body: JSON.stringify({ canary_version_id: draft.version_id, weight_pct: pct })
-      });
-      statusEl.textContent = JSON.stringify(await canResp.json(), null, 2);
-    }
-    async function explainAccess() {
-      const resp = await fetch('/v1/admin/policy/explain', {
-        method: 'POST', headers: authHeaders(),
-        body: JSON.stringify({
-          subject_id: document.getElementById('exp-sub').value,
-          direct_groups: ['junior_analysts'],
-          subject_clearance: 10,
-          document_id: document.getElementById('exp-doc').value,
-          document_clearance_required: 40
-        })
-      });
-      document.getElementById('explain-status').textContent = JSON.stringify(await resp.json(), null, 2);
-    }
-    async function exportWorm() {
-      const resp = await fetch('/v1/admin/audit/worm-export', { headers: authHeaders() });
-      document.getElementById('traces-container').innerHTML = '<pre>' + JSON.stringify(await resp.json(), null, 2) + '</pre>';
-    }
-    async function refreshPortal() {
-      const [trR, roiR] = await Promise.all([
-        fetch('/v1/admin/traces', { headers: authHeaders() }),
-        fetch('/v1/admin/finops', { headers: authHeaders() })
-      ]);
-      const traces = await trR.json();
-      const roi = await roiR.json();
-      document.getElementById('traces-container').innerHTML =
-        '<pre>' + JSON.stringify({ finops_roi: roi, otel_span_count: traces.length }, null, 2) + '</pre>';
-    }
-  </script>
+  <!-- Guided Presenter Cue Bar (Active during 8-Min Guided Walkthrough) -->
+  <aside id="walkthrough-cue-bar" class="walkthrough-cue-bar container-wrap" aria-label="Guided Walkthrough Progress" hidden>
+    <div class="cue-left">
+      <span class="cue-badge" id="cue-step-counter">GUIDED WALKTHROUGH &middot; STEP 1 OF 6</span>
+      <span class="cue-timer" id="cue-time-budget">Target Pace: Min 0:00 &ndash; 1:30</span>
+      <p class="cue-script" id="cue-talking-point">
+        Frame the three acquisition/partner theses, point out the explicit non-certification honesty callout, and inspect how each of the 12 modules separates real code from twin simulation.
+      </p>
+    </div>
+    <div class="cue-actions">
+      <button type="button" class="btn btn-secondary btn-sm" data-action="prev-step">&larr; Prev</button>
+      <button type="button" class="btn btn-primary btn-sm" data-action="next-step">Next Step &rarr;</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-action="close-walkthrough" title="Exit guided cue bar">&times;</button>
+    </div>
+  </aside>
+
+  <!-- 6-Step Guided Navigation Bar -->
+  <nav class="stepper-nav container-wrap" aria-label="Buyer Diligence 6-Step Navigation">
+    <button type="button" class="step-tab is-active" data-action="goto-step" data-step="1" id="step-tab-1">
+      <span class="step-num">01</span>
+      <span class="step-label">Deal &amp; Platform Overview</span>
+    </button>
+    <button type="button" class="step-tab" data-action="goto-step" data-step="2" id="step-tab-2">
+      <span class="step-num">02</span>
+      <span class="step-label">Simulated Enterprise Workflow</span>
+    </button>
+    <button type="button" class="step-tab" data-action="goto-step" data-step="3" id="step-tab-3">
+      <span class="step-num">03</span>
+      <span class="step-label">Security &amp; Governance Evidence</span>
+    </button>
+    <button type="button" class="step-tab" data-action="goto-step" data-step="4" id="step-tab-4">
+      <span class="step-num">04</span>
+      <span class="step-label">Buyer Diligence Cockpit</span>
+    </button>
+    <button type="button" class="step-tab" data-action="goto-step" data-step="5" id="step-tab-5">
+      <span class="step-num">05</span>
+      <span class="step-label">Operating-Value &amp; 30/60/90 Planner</span>
+    </button>
+    <button type="button" class="step-tab" data-action="goto-step" data-step="6" id="step-tab-6">
+      <span class="step-num">06</span>
+      <span class="step-label">Architecture &amp; Live Admin Controls</span>
+    </button>
+  </nav>
+
+  <main class="workbench-main container-wrap">
+    <!-- ===================================================================== -->
+    <!-- STEP 1: DEAL & PLATFORM OVERVIEW                                      -->
+    <!-- ===================================================================== -->
+    <section id="step-panel-1" class="step-panel" aria-labelledby="step-tab-1">
+      <div class="panel-nav-header">
+        <div>
+          <span class="eyebrow">STEP 1 OF 6 &middot; EXECUTIVE THESIS &amp; CAPABILITY BOUNDARIES</span>
+          <h2 class="section-heading" id="overview-headline">Loading Deal &amp; Platform Overview&hellip;</h2>
+          <p class="section-subheading" id="overview-subheadline">
+            Evaluating standalone platform value, strategic portfolio fit, and repeatable enterprise AI delivery architecture.
+          </p>
+        </div>
+        <div class="step-nav-buttons">
+          <button type="button" class="btn btn-secondary" data-action="start-walkthrough">&#9654; Start 8-Min Guided Walkthrough</button>
+          <button type="button" class="btn btn-primary" data-action="goto-step" data-step="2">Next Step: Simulated Workflow &rarr;</button>
+        </div>
+      </div>
+
+      <div id="overview-honesty-banner" class="alert-banner alert-amber">
+        <div class="alert-title">Honesty, Scope &amp; Non-Certification Disclosure</div>
+        <p class="alert-body" id="overview-honesty-text">
+          Fetching live runtime disclosure&hellip;
+        </p>
+      </div>
+
+      <!-- 3-Pillar Executive Thesis Cards -->
+      <div class="thesis-grid" id="overview-thesis-grid">
+        <article class="card thesis-card">
+          <div class="card-kicker">PILLAR 01 &middot; ACQUISITION TARGET</div>
+          <h3 class="card-title">Standalone Platform Thesis</h3>
+          <p class="card-copy" id="thesis-standalone">Loading&hellip;</p>
+        </article>
+        <article class="card thesis-card">
+          <div class="card-kicker">PILLAR 02 &middot; PORTFOLIO TUCK-IN</div>
+          <h3 class="card-title">Strategic Portfolio Add-On</h3>
+          <p class="card-copy" id="thesis-addon">Loading&hellip;</p>
+        </article>
+        <article class="card thesis-card">
+          <div class="card-kicker">PILLAR 03 &middot; ADVISORY &amp; MANAGED SERVICES</div>
+          <h3 class="card-title">Repeatable Services Foundation</h3>
+          <p class="card-copy" id="thesis-services">Loading&hellip;</p>
+        </article>
+      </div>
+
+      <!-- Quick-Jump CTA Strip -->
+      <div class="cta-strip card">
+        <div class="cta-strip-copy">
+          <strong>Executive Quick-Jump:</strong> Move directly to live scenario execution, technical risk diligence, or 30/60/90-day commercialization modeling.
+        </div>
+        <div class="cta-strip-buttons">
+          <button type="button" class="btn btn-primary" data-action="goto-step" data-step="2">
+            Start Guided Demo (Step 2 &rarr;)
+          </button>
+          <button type="button" class="btn btn-secondary" data-action="goto-step" data-step="4">
+            Open Buyer Diligence Cockpit (Step 4)
+          </button>
+          <button type="button" class="btn btn-secondary" data-action="goto-step" data-step="5">
+            Open 30/60/90-Day Planner (Step 5)
+          </button>
+        </div>
+      </div>
+
+      <!-- 4-Quadrant Map of All 12 Modules -->
+      <div class="subsection-header">
+        <div>
+          <h3 class="subsection-title">4-Quadrant Architecture Map &mdash; All 12 Modules &amp; Honest Capability Classification</h3>
+          <p class="subsection-desc">
+            Expand any module card to inspect exact code paths and distinguish what executes live in this demo vs. synthetic twin vs. customer VPC integration.
+          </p>
+        </div>
+        <div class="legend-pills">
+          <span class="badge badge-emerald">Working in this demo</span>
+          <span class="badge badge-amber">Simulated by the twin</span>
+          <span class="badge badge-sky">Requires customer integration</span>
+          <span class="badge badge-violet">Enterprise Edition</span>
+        </div>
+      </div>
+
+      <div class="quadrant-grid" id="overview-quadrant-grid">
+        <div class="card muted-placeholder">Loading 12-module capability groups&hellip;</div>
+      </div>
+
+      <div class="panel-nav-footer">
+        <button type="button" class="btn btn-secondary" data-action="start-walkthrough">&#9654; Start 8-Min Guided Walkthrough</button>
+        <button type="button" class="btn btn-primary" data-action="goto-step" data-step="2">Next Step: Simulated Enterprise Workflow &rarr;</button>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- STEP 2: SIMULATED ENTERPRISE WORKFLOW                                 -->
+    <!-- ===================================================================== -->
+    <section id="step-panel-2" class="step-panel" aria-labelledby="step-tab-2" hidden>
+      <div class="panel-nav-header">
+        <div>
+          <span class="eyebrow">STEP 2 OF 6 &middot; DETERMINISTIC MULTI-PERSONA EXECUTION</span>
+          <h2 class="section-heading">Simulated Enterprise Workflows (Meridian Global Financial Twin)</h2>
+          <p class="section-subheading">
+            Execute real domain code paths across Identity Delegation, Triage Failover, CP037 COBOL Ingest, Row-Level Secure RAG, PII Masking, SAP SOAP ERP, and Four-Eyes Temporal Approval.
+          </p>
+        </div>
+        <div class="step-nav-buttons">
+          <button type="button" class="btn btn-ghost" data-action="goto-step" data-step="1">&larr; Step 1</button>
+          <button type="button" class="btn btn-secondary" data-action="start-walkthrough">&#9654; Start 8-Min Guided Walkthrough</button>
+          <button type="button" class="btn btn-primary" data-action="goto-step" data-step="3">Next Step: Security Evidence &rarr;</button>
+        </div>
+      </div>
+
+      <!-- Inline License Experiment Callout -->
+      <div class="card inline-experiment-bar">
+        <div>
+          <strong>Live Open-Core Boundary Experiment:</strong>
+          <span id="workflow-edition-hint">
+            Toggle the Demo Enterprise V3 License to observe Scenario 1 &amp; Scenario 2 switch between <code>HTTP 402</code> open-core gating and unlocked Enterprise V3 GraphRAG / Automated Runbooks.
+          </span>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="toggle-license" id="btn-workflow-license-shortcut">
+          Toggle Enterprise V3 License
+        </button>
+      </div>
+
+      <!-- Meridian Personas -->
+      <h3 class="subsection-title">Meridian Enterprise Personas (OIDC &amp; SAML 2.0 Principals)</h3>
+      <div class="personas-grid" id="workflow-personas-grid">
+        <div class="card muted-placeholder">Loading Meridian personas&hellip;</div>
+      </div>
+
+      <!-- 3 One-Click Scenario Cards -->
+      <h3 class="subsection-title">One-Click End-to-End Scenarios</h3>
+      <div class="scenarios-grid" id="workflow-scenarios-grid">
+        <div class="card muted-placeholder">Loading workflow scenarios&hellip;</div>
+      </div>
+
+      <!-- Live Workflow Execution Timeline & Four-Eyes Approval Output -->
+      <div id="workflow-execution-output" class="workflow-output-wrap">
+        <div class="card empty-execution-state">
+          <strong>Ready to Execute:</strong> Click any scenario card above to run live domain stages and inspect per-step latency, decoded RFC 8693 <code>at+jwt</code> claims, Four-Eyes SoD enforcement, and cryptographic audit receipts.
+        </div>
+      </div>
+
+      <div class="panel-nav-footer">
+        <button type="button" class="btn btn-ghost" data-action="goto-step" data-step="1">&larr; Previous Step</button>
+        <button type="button" class="btn btn-primary" data-action="goto-step" data-step="3">Next Step: Security &amp; Governance Evidence &rarr;</button>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- STEP 3: SECURITY & GOVERNANCE EVIDENCE                                -->
+    <!-- ===================================================================== -->
+    <section id="step-panel-3" class="step-panel" aria-labelledby="step-tab-3" hidden>
+      <div class="panel-nav-header">
+        <div>
+          <span class="eyebrow">STEP 3 OF 6 &middot; CODE-VERIFIED CONTROLS VS. CUSTOMER &amp; AUDIT SCOPE</span>
+          <h2 class="section-heading">Security, Privacy &amp; Governance Evidence Matrix</h2>
+          <p class="section-subheading">
+            Every architectural control mapped to exact repository files, what this demo proves empirically, and what still depends on customer infrastructure or external audit.
+          </p>
+        </div>
+        <div class="step-nav-buttons">
+          <button type="button" class="btn btn-ghost" data-action="goto-step" data-step="2">&larr; Step 2</button>
+          <button type="button" class="btn btn-secondary" data-action="start-walkthrough">&#9654; Start 8-Min Guided Walkthrough</button>
+          <button type="button" class="btn btn-primary" data-action="goto-step" data-step="4">Next Step: Buyer Diligence Cockpit &rarr;</button>
+        </div>
+      </div>
+
+      <div class="alert-banner alert-crimson" id="security-disclaimer-banner" role="alert">
+        <div class="alert-title">Mandatory Non-Certification Notice &mdash; Repository Tests Are NOT a Compliance Certification</div>
+        <p class="alert-body" id="security-disclaimer-text">
+          Repository code, automated tests, and synthetic twin controls are NOT a SOC 2 Type II, ISO 27001, PCI-DSS, HIPAA, or FedRAMP certification. Formal accreditation requires customer-specific VPC controls, organizational governance, and an independent accredited third-party auditor.
+        </p>
+      </div>
+
+      <div class="controls-grid" id="security-controls-grid">
+        <div class="card muted-placeholder">Loading 6 security &amp; governance control cards&hellip;</div>
+      </div>
+
+      <div class="panel-nav-footer">
+        <button type="button" class="btn btn-ghost" data-action="goto-step" data-step="2">&larr; Previous Step</button>
+        <button type="button" class="btn btn-primary" data-action="goto-step" data-step="4">Next Step: Buyer Diligence Cockpit &rarr;</button>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- STEP 4: BUYER DILIGENCE COCKPIT                                       -->
+    <!-- ===================================================================== -->
+    <section id="step-panel-4" class="step-panel" aria-labelledby="step-tab-4" hidden>
+      <div class="panel-nav-header">
+        <div>
+          <span class="eyebrow">STEP 4 OF 6 &middot; TECHNICAL, SECURITY &amp; COMMERCIAL DUE DILIGENCE</span>
+          <h2 class="section-heading">Buyer Diligence Cockpit &amp; Editable Risk Register</h2>
+          <p class="section-subheading">
+            Structured across 5 diligence workstreams, highlighting items <code>NOT_ESTABLISHED_IN_DEMO</code> in amber alongside single-host benchmarks and an editable open-questions tracker.
+          </p>
+        </div>
+        <div class="step-nav-buttons">
+          <button type="button" class="btn btn-ghost" data-action="goto-step" data-step="3">&larr; Step 3</button>
+          <button type="button" class="btn btn-secondary" data-action="start-walkthrough">&#9654; Start 8-Min Guided Walkthrough</button>
+          <button type="button" class="btn btn-primary" data-action="goto-step" data-step="5">Next Step: 30/60/90 Planner &rarr;</button>
+        </div>
+      </div>
+
+      <!-- KPI Summary Strip -->
+      <div class="kpi-grid" id="diligence-kpi-strip"></div>
+
+      <!-- 5 Diligence Areas Sub-Tabs -->
+      <div class="subtab-bar" id="diligence-subtabs" role="tablist" aria-label="Diligence Workstreams"></div>
+      <div id="diligence-sections-container" class="diligence-sections-wrap">
+        <div class="card muted-placeholder">Loading 5 buyer diligence workstreams&hellip;</div>
+      </div>
+
+      <!-- Empirical Single-Host Benchmarks & Illustrative FinOps -->
+      <div class="two-col-grid">
+        <div class="card" id="diligence-benchmarks-container">
+          <h3 class="card-title">Empirical Single-Host Benchmarks</h3>
+          <p class="muted-text">Loading benchmark telemetry&hellip;</p>
+        </div>
+
+        <div class="card" id="diligence-finops-container">
+          <h3 class="card-title">Illustrative FinOps Telemetry</h3>
+          <p class="muted-text">Loading synthetic telemetry attribution&hellip;</p>
+        </div>
+      </div>
+
+      <!-- Editable Risks & Open Questions Register -->
+      <div class="card register-card" id="diligence-risks-section">
+        <div class="register-toolbar">
+          <div>
+            <h3 class="card-title">Interactive Risks &amp; Open Diligence Questions Register</h3>
+            <p class="card-copy">
+              Assign diligence owners, adjust priority (<code>P0</code>/<code>P1</code>/<code>P2</code>), record required evidence, persist updates to the workbench, or export for IC / diligence memos.
+            </p>
+          </div>
+          <div class="register-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-action="toggle-add-risk-form">+ Add Diligence Question</button>
+            <button type="button" class="btn btn-primary btn-sm" data-action="save-risks">Save Register</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="copy-diligence-md">Copy Diligence Markdown</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="export-diligence-json">Export JSON</button>
+          </div>
+        </div>
+
+        <!-- Inline Add Question Form -->
+        <form id="add-risk-form" class="add-risk-form" hidden>
+          <div class="form-row-grid">
+            <div>
+              <label for="new-risk-category">Category</label>
+              <input id="new-risk-category" type="text" value="Customer Integration" required />
+            </div>
+            <div>
+              <label for="new-risk-title">Diligence Question / Risk Title</label>
+              <input id="new-risk-title" type="text" placeholder="e.g., Validate customer Entra ID group claim size limits..." required />
+            </div>
+            <div>
+              <label for="new-risk-owner">Owner</label>
+              <input id="new-risk-owner" type="text" value="Technical Diligence Lead" required />
+            </div>
+            <div>
+              <label for="new-risk-priority">Priority</label>
+              <select id="new-risk-priority">
+                <option value="P0">P0</option>
+                <option value="P1" selected>P1</option>
+                <option value="P2">P2</option>
+              </select>
+            </div>
+            <div>
+              <label for="new-risk-evidence">Evidence Required</label>
+              <input id="new-risk-evidence" type="text" placeholder="e.g., Staging VPC spike &amp; load report" required />
+            </div>
+            <div>
+              <label for="new-risk-status">Initial Status</label>
+              <select id="new-risk-status">
+                <option value="OPEN_DILIGENCE_QUESTION" selected>OPEN_DILIGENCE_QUESTION</option>
+                <option value="NOT_ESTABLISHED_IN_DEMO">NOT_ESTABLISHED_IN_DEMO</option>
+                <option value="MITIGATED_IN_DESIGN">MITIGATED_IN_DESIGN</option>
+                <option value="VALIDATED">VALIDATED</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-inline-btns">
+            <button type="button" class="btn btn-primary btn-sm" data-action="confirm-add-risk">Add Row to Register</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-action="toggle-add-risk-form">Cancel</button>
+          </div>
+        </form>
+
+        <div class="table-scroll">
+          <table class="data-table register-table">
+            <thead>
+              <tr>
+                <th>ID / Category</th>
+                <th>Diligence Risk / Open Question</th>
+                <th>Owner</th>
+                <th>Priority</th>
+                <th>Evidence Required</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="diligence-risks-tbody">
+              <tr><td colspan="6" class="muted-text">Loading diligence register&hellip;</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel-nav-footer">
+        <button type="button" class="btn btn-ghost" data-action="goto-step" data-step="3">&larr; Previous Step</button>
+        <button type="button" class="btn btn-primary" data-action="goto-step" data-step="5">Next Step: Operating-Value &amp; 30/60/90 Planner &rarr;</button>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- STEP 5: OPERATING-VALUE & SERVICES OPPORTUNITY PLANNER                -->
+    <!-- ===================================================================== -->
+    <section id="step-panel-5" class="step-panel" aria-labelledby="step-tab-5" hidden>
+      <div class="panel-nav-header">
+        <div>
+          <span class="eyebrow">STEP 5 OF 6 &middot; POST-ACQUISITION &amp; PARTNER COMMERCIALIZATION</span>
+          <h2 class="section-heading">Operating-Value &amp; Repeatable Services Opportunity Planner</h2>
+          <p class="section-subheading">
+            Model how 5 distinct acquirer or SI partner archetypes package Aegis into repeatable Assessment, Pilot, Deployment, Integration, and Managed AI Operations offerings.
+          </p>
+        </div>
+        <div class="step-nav-buttons">
+          <button type="button" class="btn btn-ghost" data-action="goto-step" data-step="4">&larr; Step 4</button>
+          <button type="button" class="btn btn-secondary" data-action="start-walkthrough">&#9654; Start 8-Min Guided Walkthrough</button>
+          <button type="button" class="btn btn-primary" data-action="goto-step" data-step="6">Next Step: Architecture &amp; Admin &rarr;</button>
+        </div>
+      </div>
+
+      <!-- 5 Buyer / Partner Profile Selector Cards -->
+      <h3 class="subsection-title">1. Select Acquirer / Operating-Partner Archetype</h3>
+      <div class="profile-selector-grid" id="planner-profile-cards">
+        <div class="card muted-placeholder">Loading 5 buyer/partner profiles&hellip;</div>
+      </div>
+
+      <!-- Adjustable Illustrative Assumption Controls -->
+      <div class="card planner-controls-card">
+        <div class="planner-controls-header">
+          <div>
+            <h3 class="card-title">2. Illustrative Delivery &amp; Packaging Assumptions</h3>
+            <p class="card-copy">Adjust delivery pod sizing and pilot velocity assumptions to recalculate illustrative operating scenarios.</p>
+          </div>
+          <div class="planner-export-btns">
+            <button type="button" class="btn btn-primary" data-action="recalculate-plan">Recalculate Illustrative Plan</button>
+            <button type="button" class="btn btn-secondary" data-action="copy-plan-md">Copy 30/60/90 Markdown</button>
+            <button type="button" class="btn btn-secondary" data-action="download-plan-md">Download Plan (.md)</button>
+          </div>
+        </div>
+
+        <div class="assumptions-grid">
+          <div>
+            <label for="planner-profile-select">Selected Buyer / Partner Profile</label>
+            <select id="planner-profile-select"></select>
+          </div>
+          <div>
+            <label for="planner-clients">Target Yr-1 Pilot Clients</label>
+            <input id="planner-clients" type="number" min="1" max="100" step="1" value="4" />
+          </div>
+          <div>
+            <label for="planner-weeks">Avg Pilot Duration (Weeks)</label>
+            <input id="planner-weeks" type="number" min="2" max="52" step="1" value="6" />
+          </div>
+          <div>
+            <label for="planner-fte">Delivery Pod FTEs</label>
+            <input id="planner-fte" type="number" min="1" max="50" step="1" value="4" />
+          </div>
+          <div>
+            <label for="planner-day-rate">Illustrative Day Rate (USD)</label>
+            <input id="planner-day-rate" type="number" min="200" max="10000" step="100" value="1800" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Generated Plan Output -->
+      <div id="planner-output-container" class="planner-output-wrap">
+        <div class="card muted-placeholder">Calculating 30/60/90-day operating plan&hellip;</div>
+      </div>
+
+      <div class="panel-nav-footer">
+        <button type="button" class="btn btn-ghost" data-action="goto-step" data-step="4">&larr; Previous Step</button>
+        <button type="button" class="btn btn-primary" data-action="goto-step" data-step="6">Next Step: Architecture &amp; Live Admin Controls &rarr;</button>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- STEP 6: ARCHITECTURE, DEPLOYMENT REALITIES & LIVE ADMIN CONTROLS      -->
+    <!-- ===================================================================== -->
+    <section id="step-panel-6" class="step-panel" aria-labelledby="step-tab-6" hidden>
+      <div class="panel-nav-header">
+        <div>
+          <span class="eyebrow">STEP 6 OF 6 &middot; HEXAGONAL BOUNDARIES, AIR-GAP &amp; SELF-SERVE ADMIN</span>
+          <h2 class="section-heading">Architecture Rings, 3 Deployment Realities &amp; Live IT Control Plane</h2>
+          <p class="section-subheading">
+            Inspect AST-enforced concentric dependency rings, compare PoV Twin vs. Customer VPC vs. Offline Zarf/Helm realities, and exercise live <code>/v1/admin/*</code> APIs.
+          </p>
+        </div>
+        <div class="step-nav-buttons">
+          <button type="button" class="btn btn-ghost" data-action="goto-step" data-step="5">&larr; Step 5</button>
+          <button type="button" class="btn btn-secondary" data-action="start-walkthrough">&#9654; Restart 8-Min Guided Walkthrough</button>
+        </div>
+      </div>
+
+      <!-- Concentric Hexagonal + Open-Core Dependency Rings -->
+      <div class="card" id="arch-rings-container">
+        <h3 class="card-title">Concentric Hexagonal &amp; Open-Core Dependency Rings</h3>
+        <p class="muted-text">Loading architectural ring invariants&hellip;</p>
+      </div>
+
+      <!-- 3 Deployment Realities Side-by-Side -->
+      <div class="subsection-header">
+        <div>
+          <h3 class="subsection-title">3 Deployment Realities &mdash; Local vs. Simulated vs. External Dependencies</h3>
+          <p class="subsection-desc">
+            Side-by-side comparison of exact runtime behavior and external customer infrastructure requirements across all three deployment modes.
+          </p>
+        </div>
+      </div>
+      <div class="realities-grid" id="arch-realities-container">
+        <div class="card muted-placeholder">Loading 3 deployment realities&hellip;</div>
+      </div>
+
+      <!-- Live audit_airgap Static & Supply-Chain Invariant Checklist -->
+      <div class="card" id="arch-airgap-container">
+        <h3 class="card-title">Live <code>audit_airgap</code> Supply-Chain &amp; Zero-Egress Verification</h3>
+        <p class="muted-text">Running static Helm / Zarf / Terraform / Dockerfile air-gap readiness checks&hellip;</p>
+      </div>
+
+      <!-- Collapsible Live IT Admin Control Plane Drawer -->
+      <details id="admin-control-plane-drawer" class="card admin-drawer">
+        <summary class="admin-drawer-summary">
+          <div>
+            <span class="badge badge-sky">MODULE 12 LIVE API</span>
+            <strong>Self-Serve Customer IT Admin Control Plane (<code>/v1/admin/*</code>)</strong>
+            <span class="drawer-hint">&mdash; Canary Prompt Governance, Zero-Plaintext Policy Explain, Signed WORM SIEM &amp; OTel Traces</span>
+          </div>
+          <span class="drawer-chevron">Expand / Collapse</span>
+        </summary>
+
+        <div class="admin-drawer-body">
+          <div class="admin-token-bar">
+            <div class="admin-token-field">
+              <label for="jwt-input">RFC 8693 Delegated Bearer JWT (<code>at+jwt</code>) &mdash; Auto-filled on click in Demo Workbench mode or paste custom JWT</label>
+              <input id="jwt-input" type="password" placeholder="Leave blank in Demo Mode to auto-issue david.kim 300s admin JWT via /v1/demo/admin-token, or paste custom JWT..." />
+            </div>
+            <div class="admin-token-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-action="issue-admin-token">
+                Auto-Issue Demo Admin Token
+              </button>
+              <button type="button" class="btn btn-primary btn-sm" data-action="admin-load-traces">
+                Load OTel Traces &amp; FinOps
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="admin-export-worm">
+                Export Signed WORM SIEM
+              </button>
+            </div>
+          </div>
+          <div id="admin-token-meta" class="token-meta-note">
+            Zero manual copy-paste needed in Demo Workbench mode: clicking any Admin action automatically obtains a fresh 300s <code>david.kim</code> token if empty.
+          </div>
+
+          <div class="admin-cards-grid">
+            <section class="card subcard">
+              <h4 class="subcard-title">1. Prompt Rollout &amp; 500-Ticket Shadow Replay Canary</h4>
+              <label for="prompt-input">Candidate System Prompt</label>
+              <textarea id="prompt-input" rows="3">Enforce MNPI clearance strictly, block SPERR=X SAP vendors, and route POs exceeding USD 50,000 to Temporal Gate.</textarea>
+              <label for="canary-pct">Canary Traffic Stage</label>
+              <select id="canary-pct">
+                <option value="10">10% Canary Stage</option>
+                <option value="50">50% Canary Stage</option>
+                <option value="100">100% Full Cutover</option>
+              </select>
+              <button type="button" class="btn btn-primary btn-sm" data-action="admin-draft-canary">
+                Draft &amp; Stage Canary
+              </button>
+              <pre id="prompt-status" class="code-output">Awaiting candidate promotion...</pre>
+            </section>
+
+            <section class="card subcard">
+              <h4 class="subcard-title">2. Zero-Plaintext MAC + ReBAC Policy Explain-Plan</h4>
+              <div class="two-col-inputs">
+                <div>
+                  <label for="exp-sub">Subject ID</label>
+                  <input id="exp-sub" type="text" value="marcus.chen" />
+                </div>
+                <div>
+                  <label for="exp-sub-clearance">Subject Clearance (10=INT, 40=TS_MA)</label>
+                  <input id="exp-sub-clearance" type="number" value="10" min="0" max="100" />
+                </div>
+                <div>
+                  <label for="exp-doc">Target Document ID</label>
+                  <input id="exp-doc" type="text" value="doc-ma-chronos" />
+                </div>
+                <div>
+                  <label for="exp-doc-clearance">Doc Required Clearance</label>
+                  <input id="exp-doc-clearance" type="number" value="40" min="0" max="100" />
+                </div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" data-action="admin-explain-access">
+                Simulate RLS / Ethical-Wall Trace
+              </button>
+              <pre id="explain-status" class="code-output">Zero document plaintext is ever returned.</pre>
+            </section>
+
+            <section class="card subcard span-full">
+              <h4 class="subcard-title">3. Live OpenTelemetry Span Waterfall, Runtime Config &amp; Signed WORM Bundle</h4>
+              <div id="traces-container">
+                <pre class="code-output">Click "Load OTel Traces &amp; FinOps" or "Export Signed WORM SIEM" above to inspect live control-plane payloads.</pre>
+              </div>
+            </section>
+          </div>
+        </div>
+      </details>
+
+      <div class="panel-nav-footer">
+        <button type="button" class="btn btn-ghost" data-action="goto-step" data-step="5">&larr; Previous Step (30/60/90 Planner)</button>
+        <button type="button" class="btn btn-secondary" data-action="goto-step" data-step="1">&#8634; Return to Step 1 (Deal Overview)</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Air-Gapped Clipboard Fallback Modal -->
+  <div id="copy-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="copy-modal-title" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="copy-modal-title" class="card-title">Exported Markdown Document</h3>
+        <button type="button" class="btn btn-ghost btn-sm" data-action="close-copy-modal">&times; Close</button>
+      </div>
+      <p class="card-copy">Select all and copy below (or use Download):</p>
+      <textarea id="copy-modal-textarea" rows="14" readonly></textarea>
+    </div>
+  </div>
+
+  <!-- Live Toast Stack -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
 </body>
 </html>

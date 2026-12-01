@@ -73,8 +73,15 @@ CMD ["sh", "-c", "exec uvicorn runtime_host.bootstrap:create_service_app_from_en
 FROM prod-runtime AS demo-twin
 
 COPY --chown=65532:65532 enterprise_twin /opt/aegis/enterprise_twin
+COPY --chown=65532:65532 deploy /opt/aegis/deploy
 
 ENV AEGIS_ENVIRONMENT="demo" \
-    AEGIS_DEMO_TWIN_ENABLED="true"
+    AEGIS_DEMO_TWIN_ENABLED="true" \
+    AEGIS_SERVICE_NAME="demo-workbench"
 
 USER 65532:65532
+
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+    CMD ["python", "-c", "import os, urllib.request; port = int(os.environ.get('PORT') or os.environ.get('AEGIS_PORT', '8080')); urllib.request.urlopen(f'http://127.0.0.1:{port}/healthz', timeout=2)"]
+
+CMD ["sh", "-c", "exec uvicorn runtime_host.bootstrap:create_service_app_from_env --factory --host 0.0.0.0 --port ${PORT:-${AEGIS_PORT:-8080}} --timeout-graceful-shutdown 25"]

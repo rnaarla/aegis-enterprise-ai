@@ -1,0 +1,77 @@
+# =============================================================================
+# Aegis Enterprise AI — Zero-Config 1-Click Full-Stack Guided Buyer Demo
+# =============================================================================
+# Boots 3 isolated containers with ZERO required `.env` variables:
+#   1. postgres-rls         : pgvector PG17 with `FORCE ROW LEVEL SECURITY` and
+#                             non-superuser runtime role `aegis_service_user`
+#                             (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`).
+#   2. redis-revocation     : Redis 7.4 Alpine for JTI revocation & DPoP nonces.
+#   3. aegis-demo-workbench : Rootless (`65532:65532`), read-only container
+#                             serving the guided buyer walkthrough at `/ui`.
+#
+# Launch : make demo-docker   (opens http://127.0.0.1:8080/ui)
+# Reset  : POST http://127.0.0.1:8080/v1/demo/reset
+# Stop   : make demo-docker-down
+# =============================================================================
+services:
+  postgres-rls:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aegis_migrator
+      POSTGRES_PASSWORD: ${AEGIS_DB_PASSWORD:-aegis_demo_local_migrator}
+      AEGIS_SERVICE_DB_PASSWORD: ${AEGIS_SERVICE_DB_PASSWORD:-aegis_demo_local_rls}
+      POSTGRES_DB: aegis
+    volumes:
+      - ../services/secure_rag_engine/sql/001_rls_schema.sql:/docker-entrypoint-initdb.d/001_rls_schema.sql:ro
+      - ./docker/init-non-superuser.sql:/docker-entrypoint-initdb.d/002_init_non_superuser.sql:ro
+    networks:
+      - aegis-demo-bridge
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aegis_migrator -d aegis"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-revocation:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    networks:
+      - aegis-demo-bridge
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  aegis-demo-workbench:
+    build:
+      context: ..
+      dockerfile: deploy/docker/Dockerfile
+      target: demo-twin
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M
+    environment:
+      AEGIS_ENVIRONMENT: demo
+      AEGIS_SERVICE_NAME: demo-workbench
+      AEGIS_DEMO_TWIN_ENABLED: "true"
+      AEGIS_POSTGRES_DSN: postgresql://aegis_service_user:${AEGIS_SERVICE_DB_PASSWORD:-aegis_demo_local_rls}@postgres-rls:5432/aegis
+      AEGIS_REDIS_URL: redis://redis-revocation:6379/0
+      AEGIS_PORT: "8080"
+    ports:
+      - "127.0.0.1:${AEGIS_DEMO_PORT:-8080}:8080"
+    depends_on:
+      postgres-rls:
+        condition: service_healthy
+      redis-revocation:
+        condition: service_healthy
+    networks:
+      - aegis-demo-bridge
+
+networks:
+  aegis-demo-bridge:
+    driver: bridge
