@@ -1,20 +1,371 @@
-AEGIS ENTERPRISE EDITION COMMERCIAL LICENSE
-Copyright (c) 2026 Aegis Enterprise AI Contributors. All Rights Reserved.
+================================================================================
+AEGIS ENTERPRISE EDITION
+COMMERCIAL SUBSCRIPTION & EVALUATION LICENSE SCHEDULE
+================================================================================
 
-SCOPE OF THIS LICENSE:
-This Commercial License governs ONLY the source code, schemas, and files located inside
-the `enterprise/` directory of this repository ("Enterprise Modules"). All files outside
-`enterprise/` remain licensed under the Apache License, Version 2.0 (see root `LICENSE`).
+Version: 1.0 (Open-Core V3 Commercial Extension Schedule)
+Copyright (c) 2026 Aegis Enterprise AI Contributors / Licensor. All Rights Reserved.
 
-TERMS:
-1. Evaluation & Non-Production Testing: You may inspect, compile, and execute the
-   Enterprise Modules solely for internal non-production evaluation, security auditing,
-   and Continuous Integration testing for up to thirty (30) days.
-2. Production & Commercial Use: Any production deployment, customer-facing execution,
-   managed-service hosting, or commercial redistribution of the Enterprise Modules
-   requires a valid, cryptographically signed Aegis Enterprise Subscription Agreement
-   and active `aegis-entitlement+jwt` license key.
-3. Restrictions: You may not remove or bypass `EnterpriseLicenseVerifier` cryptographic
-   entitlement checks in `enterprise/` for production use, nor re-license `enterprise/`
-   files under open-source terms without written authorization from the copyright holder.
-4. No Warranty: THE ENTERPRISE MODULES ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+LEGAL DILIGENCE & TEMPLATE STATUS NOTICE:
+This document sets forth the standard Commercial Subscription & Evaluation License
+Schedule governing the `enterprise/` directory of the Aegis Enterprise AI repository.
+Where inspected inside source control without a counter-signed Customer Order Form,
+this file operates strictly as: (i) an enforceable 30-day Non-Production Evaluation
+License (Section 2.1), and (ii) a **Commercial Contract Template -- Subject to Buyer
+and Vendor Legal Counsel Review** prior to commercial execution or M&A closing.
+Presence of this file in Git does NOT imply executed customer contracts or ARR.
+
+--------------------------------------------------------------------------------
+1. DEFINITIONS & IRREVOCABLE OPEN-CORE DEMARCATION (`enterprise/` ONLY)
+--------------------------------------------------------------------------------
+
+1.1 "Enterprise Modules" means ONLY the proprietary source code, schemas, runbooks,
+    and documentation files residing strictly inside the `enterprise/` directory of
+    this repository (including `enterprise/aegis_enterprise/graph_rag.py` and
+    `enterprise/aegis_enterprise/automated_runbooks.py`, together with any updates
+    delivered inside `enterprise/` during an active Subscription Term).
+
+1.2 "Community Core" means all source code, interfaces, microservices, Helm charts,
+    Terraform configurations, digital-twin harnesses, TypeScript SDKs, benchmarks,
+    and tests located OUTSIDE `enterprise/` -- specifically `packages/` (including
+    `packages/aegis_core/edition.py`), `services/`, `apps/`, `deploy/`, `scripts/`,
+    `benchmarks/`, `tests/`, and `enterprise_twin/`.
+
+1.3 IRREVOCABLE APACHE-2.0 PRESERVATION: The Community Core is and remains licensed
+    irrevocably under the Apache License, Version 2.0 (including its Section 3
+    Grant of Patent License; see root `LICENSE` and `NOTICE`). Nothing in this
+    Schedule restricts, narrows, conditions, or revokes any copyright or patent
+    license granted under Apache License 2.0 with respect to the Community Core.
+    Inward-only architectural isolation (`tests/unit/test_architectural_boundaries.py`)
+    guarantees that Community Core packages contain zero imports from `enterprise/`.
+
+1.4 "Entitlement Token" (`aegis-entitlement+jwt`) means an offline-verifiable,
+    asymmetric ES256 or RS256 JSON Web Token minted by Licensor and verified locally
+    by `EnterpriseLicenseVerifier` (`packages/aegis_core/edition.py`), encoding
+    `iss`, `tenant_id`, `edition="enterprise"`, `features`, `max_nodes`, `iat`,
+    `nbf`, `exp`, and `jti`.
+
+1.5 "Order Form" means a mutually executed ordering document, Statement of Work
+    (SOW), or Design-Partner Proof-of-Value (PoV) Schedule referencing this
+    Schedule and specifying the Customer `tenant_id`, licensed `features`,
+    `max_nodes` capacity, Subscription Term, and applicable Fees.
+
+--------------------------------------------------------------------------------
+2. GRANT OF RIGHTS & LICENSE RESTRICTIONS
+--------------------------------------------------------------------------------
+
+2.1 Non-Production Evaluation & Diligence License (30 Days):
+    Absent an executed Order Form, Licensor grants You a limited, non-exclusive,
+    non-transferable, non-sublicensable, revocable, royalty-free license for thirty
+    (30) calendar days from initial download (or for the duration of an authorized
+    M&A technical due diligence review or written PoV Order Form) solely to inspect,
+    compile, static-analyze, security-audit, execute automated test suites against,
+    and evaluate the Enterprise Modules in an internal, non-production sandbox
+    using synthetic or non-regulated test data.
+
+2.2 Paid Single-Tenant Production Subscription Grant:
+    Subject to mutual execution of an Order Form and timely payment of applicable
+    Subscription Fees, Licensor grants Customer a non-exclusive, worldwide (subject
+    to Section 12), non-sublicensable license during the Subscription Term to
+    install, configure, and execute the Enterprise Modules inside Customer's
+    designated Single-Tenant Cloud Virtual Private Cloud (VPC/VNet) Enclave(s) or
+    Disconnected On-Premises Air-Gapped Environment(s), strictly up to the
+    `max_nodes` worker capacity, `tenant_id` scope, and `features` array encoded
+    in Customer's valid Entitlement Token. Customer may make reasonable archival
+    and disaster-recovery copies (`RDS PITR`, Zarf air-gap bundles, private OCI
+    registry mirrors) solely to support licensed internal operations.
+
+2.3 Restrictions:
+    Except as expressly permitted by an executed OEM/Managed-Service Rider or
+    mandatory applicable law, You shall not:
+    (a) remove, patch out, mock in production, or circumvent `EnterpriseLicenseVerifier`
+        cryptographic signature, `tenant_id`, `exp`, or `features` checks in `enterprise/`;
+    (b) re-license, publish, or redistribute any file from `enterprise/` under an
+        open-source, copyleft, or public-domain license without prior written
+        authorization from Licensor;
+    (c) offer the Enterprise Modules on a commercial time-sharing, multi-tenant
+        SaaS, service-bureau, or hosted managed-service basis to unaffiliated third
+        parties;
+    (d) share, transfer, or reuse an Entitlement Token across distinct corporate
+        entities or `tenant_id` namespaces not covered by an Order Form; or
+    (e) remove or alter proprietary copyright, patent, or attribution notices in
+        `enterprise/`.
+
+--------------------------------------------------------------------------------
+3. ZERO-PHONE-HOME AIR-GAP OPERATION & CRYPTOGRAPHIC KEY CUSTODY
+--------------------------------------------------------------------------------
+
+3.1 Zero Network Call-Home Guarantee:
+    Licensor warrants that `EnterpriseLicenseVerifier` validates Entitlement Tokens
+    100% offline using pinned RFC 7517 public JWKs. Neither the Enterprise Modules
+    nor the Community Core transmit license-check, usage, prompt, or telemetry
+    beacons to Licensor over the internet. Customer may enforce strict network
+    egress blocks (`denyAllPublicEgress=true`, `HF_HUB_OFFLINE=1`) at all times.
+
+3.2 Customer Cloud & Encryption Key Custody:
+    Customer retains sole ownership and exclusive operational custody of all
+    Customer-Managed Keys (AWS KMS, Azure Key Vault, GCP Cloud KMS, on-premises
+    PKCS#11/FIPS 140-3 HSMs), TLS/mTLS workload certificates, OIDC/SAML signing
+    keys, and `EnvelopeEncryptedPIIVault` master key-encryption keys (`master_kek`).
+    Licensor never possesses or accesses Customer encryption keys.
+
+3.3 Entitlement Signing-Key Rotation & Continuity:
+    Licensor maintains custody solely of the vendor license-issuance private key
+    (`iss = https://licensing.aegis-ai.io`). Key rotation utilizes dual-key JWKS
+    grace rings (`SigningKeyRing` in `packages/aegis_core/crypto.py`) so that newly
+    rotated signing keys never invalidate unexpired Customer Entitlement Tokens
+    during their contracted Subscription Term.
+
+3.4 Air-Gapped Capacity Verification (Zero-Access Self-Attestation):
+    Not more than once per twelve (12) months upon thirty (30) days' written notice,
+    Customer shall verify compliance with licensed `max_nodes` and `tenant_id`
+    limits via a signed officer declaration or Customer-generated JWS WORM audit
+    summary (`worm-audit+jwt`). Licensor shall never require inbound network access
+    to Customer's private enclave.
+
+--------------------------------------------------------------------------------
+4. INTELLECTUAL PROPERTY, ASSIGNMENT & M&A CHANGE-OF-CONTROL TRANSFERABILITY
+--------------------------------------------------------------------------------
+
+4.1 Intellectual Property Ownership:
+    Subject to the Apache-2.0 license governing the Community Core and Customer's
+    rights in Customer Data (Section 5), Licensor and its assignors retain all
+    right, title, and interest (including all copyright, patent, trade secret, and
+    trademark rights) in and to the Enterprise Modules. No implied licenses are
+    granted under this Schedule.
+
+4.2 Assignment & M&A Change-of-Control Transferability:
+    Neither party may assign or transfer this Schedule or any Order Form without
+    the prior written consent of the other party (not to be unreasonably withheld),
+    EXCEPT that **either party may assign this Schedule and all active Order Forms
+    in their entirety, without consent or transfer fee, to an Affiliate or to a
+    successor-in-interest in connection with a merger, acquisition, corporate
+    reorganization, private-equity buyout, or sale of all or substantially all of
+    its equity, business, or the technology assets to which this Schedule relates**,
+    provided that:
+    (a) the assignee is not subject to export sanctions under Section 12;
+    (b) the assignee expressly assumes in writing all obligations under this
+        Schedule and active Order Forms; and
+    (c) the assigning party provides written notice within thirty (30) days
+        following consummation of the transaction.
+    Upon any acquisition or asset transfer of Licensor, the acquiring entity
+    automatically succeeds as Licensor (`iss`), and all unexpired Customer
+    Entitlement Tokens remain continuously valid through `SigningKeyRing` dual-key
+    escrow rollover (`docs/diligence/OSS_AND_AI_MODEL_PROVENANCE.md`) without
+    requiring unplanned enclave restarts or downtime. Subject to the foregoing,
+    this Schedule binds and benefits the parties and their permitted successors and
+    assigns.
+
+4.3 U.S. Bankruptcy Code Section 365(n) & Source Continuity:
+    All rights and licenses granted under or pursuant to this Schedule are, and
+    shall be deemed to be, for purposes of Section 365(n) of the U.S. Bankruptcy
+    Code (`11 U.S.C. Section 365(n)`) and equivalent international insolvency
+    statutes, licenses of rights to "intellectual property." Because the Enterprise
+    Modules are delivered in human-readable Python source form inside `enterprise/`,
+    Customer may elect to retain its licensed rights to all delivered versions for
+    the remainder of any paid Subscription Term, and Enterprise Order Forms may
+    incorporate an optional third-party cryptographic key-escrow rider.
+
+--------------------------------------------------------------------------------
+5. CUSTOMER DATA OWNERSHIP, PRIVACY & ZERO AI MODEL TRAINING COMMITMENT
+--------------------------------------------------------------------------------
+
+5.1 Customer Data Ownership:
+    As between the parties, Customer retains 100% right, title, and interest in and
+    to all Customer Data, including user prompts, retrieved documents (`rag_chunks`),
+    authorization tuples (`rebac_tuples`), ERP records, PII vault ciphertexts,
+    model outputs, and `audit_ledger` records.
+
+5.2 Zero AI Model Training & Zero Subprocessor Retention:
+    In single-tenant customer-hosted deployments, zero Customer Data transits
+    Licensor infrastructure. Even where Licensor provides authorized diagnostic or
+    professional services under a separate Data Processing Addendum (DPA), Licensor
+    irrevocably covenants that **Customer Data, prompts, embeddings, completions,
+    and operational telemetry shall NEVER be used to pre-train, fine-tune, distill,
+    benchmark publicly, or RLHF-align any foundation model, embedding model, or
+    multi-customer weights.**
+
+--------------------------------------------------------------------------------
+6. SUPPORT, MAINTENANCE & SHARED-RESPONSIBILITY SLA INCORPORATION
+--------------------------------------------------------------------------------
+
+6.1 Support & SemVer Lifecycle:
+    Evaluation deployments under Section 2.1 are provided without SLA or support
+    obligations. Paid Enterprise Subscriptions include security patch maintenance,
+    `N` / `N-1` Minor Release support, and incident response targets as specified in
+    `docs/diligence/PRODUCT_PACKAGING_AND_SUPPORT_MATRIX.md` and
+    `docs/diligence/SLO_AND_ERROR_BUDGET_CATALOG.md`, when incorporated into an
+    executed Order Form.
+
+6.2 Customer-Hosted Shared Responsibility:
+    Because Aegis deploys inside Customer's sovereign cloud account or on-premises
+    enclave, Licensor's SLA obligations apply to software defect remediation and
+    incident response times (MTTA/MTTR), excluding outages caused by Customer cloud
+    provider (`AWS`/`Azure`/`GCP`) hardware faults, Customer KMS key revocation,
+    upstream corporate IdP/ERP unavailability, or unauthorized chart modifications.
+
+--------------------------------------------------------------------------------
+7. CONFIDENTIALITY
+--------------------------------------------------------------------------------
+
+7.1 Obligations:
+    Each party ("Recipient") shall protect the other party's ("Discloser's")
+    Confidential Information (including non-public `enterprise/` source code,
+    Entitlement Tokens, security architecture, pricing, and Customer MNPI/PII)
+    using at least the same degree of care it uses to protect its own confidential
+    information of similar sensitivity, and never less than reasonable care.
+    Recipient shall use Discloser's Confidential Information solely to exercise
+    rights and perform obligations under this Schedule.
+
+7.2 Exclusions & Survival:
+    Confidentiality obligations exclude information that is publicly available
+    without breach (including Apache-2.0 Community Core code), rightfully known
+    prior to disclosure, independently developed without reference to Confidential
+    Information, or rightfully received from a third party without duty of
+    confidentiality. Compelled legal disclosures require prompt prior notice where
+    legally permitted. Confidentiality obligations survive termination for three (3)
+    years, and indefinitely with respect to trade secrets and Customer Data.
+
+--------------------------------------------------------------------------------
+8. TERM, TERMINATION & GRACEFUL OPEN-CORE DEGRADATION (ZERO DATA LOCK-IN)
+--------------------------------------------------------------------------------
+
+8.1 Term:
+    Evaluation licenses expire thirty (30) days from initial use unless extended in
+    writing. Paid Subscriptions run for the Subscription Term stated on the Order
+    Form.
+
+8.2 Termination for Cause:
+    Either party may terminate an Order Form and this Schedule upon thirty (30)
+    days' written notice of a material breach if such breach remains uncured at the
+    expiration of the notice period, or immediately if the other party ceases
+    business operations without a successor or violates Section 2.3 or Section 12.
+
+8.3 Effect of Termination & Zero Data Lock-In:
+    Upon expiration or termination of an Enterprise Subscription:
+    (a) Customer shall cease production execution of `enterprise/` modules and
+        delete active `aegis-entitlement+jwt` secrets within fifteen (15) days;
+    (b) **Customer retains a perpetual, irrevocable license under Apache License
+        2.0 to continue running the entire Community Core (`packages/`, `services/`,
+        `apps/`, `deploy/`)** without interruption; and
+    (c) **Customer retains 100% custody of its PostgreSQL databases (`rag_chunks`,
+        `rebac_tuples`, `audit_ledger`) and 7-year S3/Blob/GCS WORM archives.**
+
+--------------------------------------------------------------------------------
+9. LIMITED COMMERCIAL WARRANTY & EVALUATION DISCLAIMER
+--------------------------------------------------------------------------------
+
+9.1 Paid Subscription Limited Warranty:
+    Solely for Paid Production Subscriptions under an executed Order Form, Licensor
+    warrants for ninety (90) days from initial Entitlement Token delivery that:
+    (a) the unmodified Enterprise Modules will perform materially in accordance
+        with `enterprise/README.md` and `docs/diligence/`; and
+    (b) Licensor has scanned the Enterprise Modules using industry-standard static
+        analysis and introduced zero intentional time-bombs, backdoors, trojans, or
+        unauthorized phone-home routines (other than standard offline `exp` enforcement).
+    Customer's exclusive remedy and Licensor's sole liability for breach of Section
+    9.1 shall be commercially reasonable efforts to repair or replace the
+    non-conforming module within thirty (30) days, or if unable to do so,
+    termination of the affected feature and a pro-rata refund of prepaid, unused
+    Subscription Fees.
+
+9.2 Evaluation & Implied Warranty Disclaimer:
+    EXCEPT FOR THE EXPRESS WARRANTIES IN SECTION 9.1 APPLICABLE ONLY TO PAID
+    EXECUTED ORDER FORMS, THE ENTERPRISE MODULES AND ANY EVALUATION DEPLOYMENTS ARE
+    PROVIDED "AS IS" AND "AS AVAILABLE." TO THE MAXIMUM EXTENT PERMITTED BY
+    APPLICABLE LAW, LICENSOR DISCLAIMS ALL OTHER WARRANTIES, EXPRESS, IMPLIED, OR
+    STATUTORY, INCLUDING ANY IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+    PARTICULAR PURPOSE, TITLE, QUIET ENJOYMENT, ACCURACY OF AI/LLM OUTPUTS, AND
+    NON-INFRINGEMENT.
+
+--------------------------------------------------------------------------------
+10. MUTUAL INTELLECTUAL PROPERTY INDEMNIFICATION (PAID SUBSCRIPTIONS ONLY)
+--------------------------------------------------------------------------------
+
+10.1 By Licensor:
+     Under an executed Paid Order Form, Licensor shall defend Customer against any
+     unaffiliated third-party claim alleging that Customer's authorized use of the
+     unmodified Enterprise Modules (`enterprise/`) directly infringes a valid U.S.,
+     UK, or EU copyright, patent, or trade secret, and shall indemnify Customer for
+     damages and reasonable attorneys' fees finally awarded or agreed in settlement
+     approved by Licensor. If an infringement claim arises, Licensor may (a) procure
+     continued usage rights, (b) modify or replace the Enterprise Modules to be
+     non-infringing with materially equivalent functionality, or (c) terminate the
+     affected Order Form and refund prepaid, unused Fees on a pro-rata basis.
+     Licensor has no obligation for claims arising from Customer Data, third-party
+     AI model weights, Customer modifications, or combination with non-Aegis
+     systems where infringement would not occur standalone.
+
+10.2 By Customer:
+     Customer shall defend and indemnify Licensor against third-party claims arising
+     from Customer's unlawful ingestion of Customer Data without required consents
+     or breach of Section 2.3 or Section 12.
+
+--------------------------------------------------------------------------------
+11. LIMITATION OF LIABILITY
+--------------------------------------------------------------------------------
+
+11.1 Exclusion of Consequential Damages:
+     TO THE MAXIMUM EXTENT PERMITTED BY LAW, IN NO EVENT SHALL EITHER PARTY BE
+     LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY, OR
+     PUNITIVE DAMAGES, OR FOR ANY LOSS OF PROFITS, REVENUE, GOODWILL, OR BUSINESS
+     INTERRUPTION, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+
+11.2 Aggregate Liability Cap:
+     (a) PAID SUBSCRIPTIONS: EXCEPT FOR BREACHES OF SECTION 2.3 (LICENSE
+         RESTRICTIONS), SECTION 7 (CONFIDENTIALITY), OR INDEMNIFICATION OBLIGATIONS
+         UNDER SECTION 10 (WHICH SHALL BE SUBJECT TO AN ENHANCED SUPER-CAP SPECIFIED
+         IN THE EXECUTED ORDER FORM, DEFAULTING TO TWO TIMES [2X] ANNUAL FEES), EACH
+         PARTY'S TOTAL CUMULATIVE LIABILITY ARISING OUT OF OR RELATED TO THIS
+         SCHEDULE SHALL NOT EXCEED THE TOTAL SUBSCRIPTION FEES PAID OR PAYABLE BY
+         CUSTOMER UNDER THE APPLICABLE ORDER FORM IN THE TWELVE (12) MONTHS
+         IMMEDIATELY PRECEDING THE EVENT GIVING RISE TO LIABILITY.
+     (b) FREE EVALUATION / UNEXECUTED REPOSITORY USE: FOR EVALUATION USE UNDER
+         SECTION 2.1 WITHOUT A PAID ORDER FORM, LICENSOR'S TOTAL AGGREGATE LIABILITY
+         SHALL NOT EXCEED ONE THOUSAND U.S. DOLLARS (USD 1,000.00).
+
+--------------------------------------------------------------------------------
+12. EXPORT CONTROL, SANCTIONS & U.S. GOVERNMENT RESTRICTED RIGHTS
+--------------------------------------------------------------------------------
+
+12.1 Export & Sanctions Compliance (EAR / OFAC):
+     The Enterprise Modules utilize standard cryptographic interfaces (`ES256`,
+     `RS256`, `AES-256-GCM`, `HKDF-SHA256`) and are subject to U.S. Export
+     Administration Regulations ("EAR", 15 C.F.R. Parts 730-774), regulations of the
+     U.S. Treasury Office of Foreign Assets Control ("OFAC"), and applicable EU/UK
+     export laws. You represent and warrant that You are not located in, organized
+     under the laws of, or ordinarily resident in any embargoed jurisdiction
+     (including Cuba, Iran, North Korea, Syria, or the Crimea, Donetsk, or Luhansk
+     regions), and are not listed on the OFAC Specially Designated Nationals (SDN)
+     List, U.S. Commerce Entity List, or Denied Persons List. Formal ECCN
+     self-classification / License Exception `ENC` filing is tracked prior to commercial
+     cross-border shipment (`docs/diligence/PE_DILIGENCE_RESPONSE_INDEX.md`).
+
+12.2 U.S. Government End-Users:
+     The Enterprise Modules and accompanying documentation constitute "Commercial
+     Computer Software" and "Commercial Computer Software Documentation" under FAR
+     `12.212` and DFARS `227.7202-1` through `227.7202-4`, licensed to U.S.
+     Government end-users strictly with only those rights granted to all other
+     commercial customers under this Schedule.
+
+--------------------------------------------------------------------------------
+13. GOVERNING LAW, VENUE & ORDER OF PRECEDENCE
+--------------------------------------------------------------------------------
+
+13.1 Governing Law & Venue (Counsel Placeholder):
+     Unless otherwise specified in an executed Order Form, this Schedule shall be
+     governed by and construed in accordance with the laws of the **[State of
+     Delaware / State of New York, United States -- Select in Executed Order Form]**,
+     without regard to conflict-of-laws principles, and expressly excluding the
+     United Nations Convention on Contracts for the International Sale of Goods
+     (CISG). Exclusive venue shall lie in the state or federal courts located in
+     **[Wilmington, Delaware / New York County, New York]**.
+
+13.2 Severability, Waiver & Order of Precedence:
+     If any provision of this Schedule is held unenforceable, the remaining
+     provisions remain in full force. In the event of conflict among contract
+     documents: (1) the root `LICENSE` (Apache-2.0) governs all Community Core
+     directories unconditionally; (2) an executed Order Form or DPA governs over
+     this Schedule solely as to `enterprise/`; and (3) this Schedule governs
+     `enterprise/` in all other respects.
+================================================================================

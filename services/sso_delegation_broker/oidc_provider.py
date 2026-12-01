@@ -15,6 +15,7 @@ from typing import Any, Literal
 import httpx
 import jwt
 
+from aegis_core.egress_guard import OutboundEgressBlockedError, validate_outbound_url
 from aegis_core.models import ClearanceLevel, HumanPrincipal
 
 
@@ -47,11 +48,14 @@ class RemoteOIDCJWKSIdentityProvider:
 
     def _refresh_jwks(self) -> None:
         try:
+            safe_url = validate_outbound_url(
+                self.jwks_url, allow_loopback=self._transport is not None
+            )
             with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
-                resp = client.get(self.jwks_url)
+                resp = client.get(safe_url)
                 resp.raise_for_status()
                 body: dict[str, Any] = resp.json()
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx.HTTPError, ValueError, OutboundEgressBlockedError) as exc:
             raise RemoteOIDCVerificationError(f"Failed fetching upstream JWKS: {exc}") from exc
 
         parsed: dict[str, tuple[Any, str]] = {}

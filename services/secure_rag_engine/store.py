@@ -17,6 +17,7 @@ from aegis_core.ports import EmbeddingProviderPort
 
 _SQL_DIR = Path(__file__).resolve().parent / "sql"
 _SCHEMA_SQL_PATH = _SQL_DIR / "001_rls_schema.sql"
+_SCHEMA_DOWN_SQL_PATH = _SQL_DIR / "001_rls_schema_down.sql"
 
 
 class PostgresRLSRetrievalStore:
@@ -38,6 +39,14 @@ class PostgresRLSRetrievalStore:
         ddl = _SCHEMA_SQL_PATH.read_text(encoding="utf-8")
         with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
             cur.execute(ddl)
+
+    def rollback_migrations(self, *, confirm_destructive: bool = False) -> None:
+        """Execute transactional down-migration reversing 001_rls_schema.sql."""
+        if not confirm_destructive:
+            raise PermissionError("rollback_migrations requires confirm_destructive=True")
+        ddl_down = _SCHEMA_DOWN_SQL_PATH.read_text(encoding="utf-8")
+        with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            cur.execute(ddl_down)
 
     def ingest_group_hierarchy(self, edges: list[ReBACGroupHierarchyEdge]) -> int:
         """Upsert transitive Zanzibar group/deal-room hierarchy edges (`parent_group` -> `child_id`)."""

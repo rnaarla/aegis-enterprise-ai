@@ -1,0 +1,58 @@
+# Single-Tenant Design-Partner Azure Private AKS Profile
+# (AKS + NVIDIA T4 Standard_NC8as_T4_v3 GPU + PostgreSQL Flexible 16 RLS + Premium Redis + Entra WI)
+global:
+  environment: design-partner-aks-prod
+  airGapped: true
+  tenantId: partner-alpha
+  imageRegistry: aegispartneralpha.azurecr.io/aegis
+
+enterpriseTwin:
+  enabled: false
+
+networkPolicy:
+  enabled: true
+  denyAllPublicEgress: true
+  allowedInternalCidrs:
+    - 10.242.0.0/16
+
+serviceAccounts:
+  annotations:
+    sso-delegation-broker:
+      azure.workload.identity/client-id: "00000000-0000-0000-0000-000000000101"
+      azure.workload.identity/tenant-id: "00000000-0000-0000-0000-000000000001"
+    secure-rag-engine:
+      azure.workload.identity/client-id: "00000000-0000-0000-0000-000000000102"
+      azure.workload.identity/tenant-id: "00000000-0000-0000-0000-000000000001"
+    pii-unmasking-proxy:
+      azure.workload.identity/client-id: "00000000-0000-0000-0000-000000000103"
+      azure.workload.identity/tenant-id: "00000000-0000-0000-0000-000000000001"
+    admin-control-plane:
+      azure.workload.identity/client-id: "00000000-0000-0000-0000-000000000104"
+      azure.workload.identity/tenant-id: "00000000-0000-0000-0000-000000000001"
+
+gpuInference:
+  enabled: true
+  replicas: 1
+  gpusPerPod: 1
+  acceleratorLabel: nvidia-t4
+  weightsAccessMode: ReadWriteOnce
+  storageClassName: "managed-csi"
+  image:
+    repository: vllm-openai
+    digest: sha256:4d657ca232b43528c8f9a032e276156725b0510bbea410203d5f07ff4065ea25
+
+ssoBroker:
+  replicas: 2
+  maxUnavailable: 1
+  oidcIssuerUrl: https://login.microsoftonline.com/00000000-0000-0000-0000-000000000001/v2.0
+  image:
+    repository: sso-delegation-broker
+    digest: sha256:360f28a03e604b0283e02cde6182531ba2f669b2a8b5884f6dd0c959c6341669
+
+secureRag:
+  replicas: 2
+  maxUnavailable: 1
+  offlineEmbeddings: true
+  image:
+    repository: secure-rag-engine
+    digest: sha256:0d8570390fdc25a486d31df8252d93c96520059466e1670ac66b3a61460900f5

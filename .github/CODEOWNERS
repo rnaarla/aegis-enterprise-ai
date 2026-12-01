@@ -1,0 +1,13 @@
+# Aegis Enterprise AI — Mandatory Code Ownership & Review Gates
+# Every change to core security rings, commercial extensions, IaC, and CI/CD
+# requires explicit maintainer review before merge.
+
+*                       @rnaarla
+/packages/aegis_core/   @rnaarla
+/enterprise/            @rnaarla
+/deploy/terraform/      @rnaarla
+/deploy/helm/           @rnaarla
+/deploy/docker/         @rnaarla
+/.github/workflows/     @rnaarla
+/sbom/                  @rnaarla
+/SECURITY.md            @rnaarla

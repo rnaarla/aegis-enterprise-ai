@@ -1,0 +1,241 @@
+# =============================================================================
+# Aegis Enterprise AI — Live Non-Twin OSS Wire-Protocol Interop Stack
+# =============================================================================
+# Proves genuine over-the-wire interoperability in strict Production Mode
+# (`target: prod-runtime`, `AEGIS_DEMO_TWIN_ENABLED="false"`, rootless UID/GID
+# `65532:65532`, read-only rootfs, zero `enterprise_twin` Python code in images):
+#
+#   Upstream OSS Backing Infrastructure:
+#     1. postgres-rls       : pgvector/pgvector:pg17 (`FORCE ROW LEVEL SECURITY`
+#                             + `NOSUPERUSER NOBYPASSRLS` `aegis_service_user`)
+#     2. redis-revocation   : redis:7.4-alpine (`noeviction` JTI & DPoP nonces)
+#     3. keycloak-idp       : quay.io/keycloak/keycloak:26.0 (live RS256 OIDC
+#                             JWKS discovery importing `meridian` realm)
+#     4. temporal-server    : temporalio/auto-setup:1.25.2 (gRPC 7233 workflow engine)
+#     5. llamacpp-local-llm : ghcr.io/ggerganov/llama.cpp:server (optional
+#                             `--profile local-llm` OpenAI-compatible GGUF server)
+#
+#   Production-Mode Aegis Microservices (`prod-runtime`):
+#     6. sso-delegation-broker (:8081) -> Keycloak RS256 JWKS + Redis + PG Audit
+#     7. secure-rag-engine     (:8084) -> Broker ES256 JWKS + PG17 FORCE RLS
+#     8. edge-triage-router    (:8088) -> Broker ES256 JWKS + Local Classifier/LLM
+# =============================================================================
+
+services:
+  postgres-rls:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aegis_migrator
+      POSTGRES_PASSWORD: ${AEGIS_DB_PASSWORD:-aegis_interop_migrator_pwd}
+      AEGIS_SERVICE_DB_PASSWORD: ${AEGIS_SERVICE_DB_PASSWORD:-aegis_interop_rls_service_pwd}
+      POSTGRES_DB: aegis
+    volumes:
+      - ../services/secure_rag_engine/sql/001_rls_schema.sql:/docker-entrypoint-initdb.d/001_rls_schema.sql:ro
+      - ./docker/init-non-superuser.sql:/docker-entrypoint-initdb.d/002_init_non_superuser.sql:ro
+    networks:
+      - aegis-interop-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aegis_migrator -d aegis"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  redis-revocation:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    networks:
+      - aegis-interop-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  keycloak-idp:
+    image: quay.io/keycloak/keycloak:26.0
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-aegis_interop_kc_admin}
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_HOSTNAME: "http://keycloak-idp:8080"
+      KC_HOSTNAME_STRICT: "false"
+    volumes:
+      - ../enterprise_twin/idp_seed/keycloak_realm_meridian.json:/opt/keycloak/data/import/realm.json:ro
+    ports:
+      - "127.0.0.1:${AEGIS_KEYCLOAK_PORT:-18080}:8080"
+    networks:
+      - aegis-interop-net
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 20s
+
+  temporal-server:
+    image: temporalio/auto-setup:1.25.2
+    restart: unless-stopped
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_USER: aegis_migrator
+      POSTGRES_PWD: ${AEGIS_DB_PASSWORD:-aegis_interop_migrator_pwd}
+      POSTGRES_SEEDS: postgres-rls
+      BIND_ON_IP: 0.0.0.0
+    ports:
+      - "127.0.0.1:${AEGIS_TEMPORAL_PORT:-7233}:7233"
+    depends_on:
+      postgres-rls:
+        condition: service_healthy
+    networks:
+      - aegis-interop-net
+    healthcheck:
+      test: ["CMD", "tctl", "--address", "127.0.0.1:7233", "cluster", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 15s
+
+  llamacpp-local-llm:
+    image: ghcr.io/ggerganov/llama.cpp:server
+    profiles: ["local-llm"]
+    restart: unless-stopped
+    command:
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8000"
+      - "--model"
+      - "/models/${AEGIS_GGUF_MODEL_FILE:-qwen2.5-3b-instruct-q4_k_m.gguf}"
+      - "--ctx-size"
+      - "4096"
+    volumes:
+      - ${AEGIS_GGUF_MODELS_DIR:-./models}:/models:ro
+    ports:
+      - "127.0.0.1:${AEGIS_LLAMACPP_PORT:-18000}:8000"
+    networks:
+      - aegis-interop-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  sso-delegation-broker:
+    build:
+      context: ..
+      dockerfile: deploy/docker/Dockerfile
+      target: prod-runtime
+      args:
+        AEGIS_SERVICE_NAME: sso-delegation-broker
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment: &aegis-interop-prod-env
+      AEGIS_ENVIRONMENT: production
+      AEGIS_DEMO_TWIN_ENABLED: "false"
+      AEGIS_TENANT_ID: ${AEGIS_TENANT_ID:-meridian-fin}
+      AEGIS_POSTGRES_DSN: postgresql://aegis_service_user:${AEGIS_SERVICE_DB_PASSWORD:-aegis_interop_rls_service_pwd}@postgres-rls:5432/aegis
+      AEGIS_REDIS_URL: redis://redis-revocation:6379/0
+      AEGIS_ISSUER_URL: http://sso-delegation-broker:8081
+      AEGIS_BROKER_JWKS_URL: http://sso-delegation-broker:8081/.well-known/jwks.json
+      AEGIS_UPSTREAM_OIDC_ISSUER: http://keycloak-idp:8080/realms/meridian
+      AEGIS_UPSTREAM_OIDC_JWKS_URL: http://keycloak-idp:8080/realms/meridian/protocol/openid-connect/certs
+      AEGIS_SAP_SOAP_ENDPOINT_URL: ${AEGIS_SAP_SOAP_ENDPOINT_URL:-https://sap-qas.meridian.internal/sap/bc/srt/rfc}
+      AEGIS_SERVICE_NAME: sso-delegation-broker
+      AEGIS_PORT: "8081"
+    ports:
+      - "127.0.0.1:${AEGIS_BROKER_PORT:-8081}:8081"
+    depends_on:
+      postgres-rls:
+        condition: service_healthy
+      redis-revocation:
+        condition: service_healthy
+      keycloak-idp:
+        condition: service_healthy
+    networks:
+      - aegis-interop-net
+
+  secure-rag-engine:
+    build:
+      context: ..
+      dockerfile: deploy/docker/Dockerfile
+      target: prod-runtime
+      args:
+        AEGIS_SERVICE_NAME: secure-rag-engine
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      <<: *aegis-interop-prod-env
+      AEGIS_SERVICE_NAME: secure-rag-engine
+      AEGIS_PORT: "8084"
+    ports:
+      - "127.0.0.1:${AEGIS_RAG_PORT:-8084}:8084"
+    depends_on:
+      postgres-rls:
+        condition: service_healthy
+      redis-revocation:
+        condition: service_healthy
+      sso-delegation-broker:
+        condition: service_healthy
+    networks:
+      - aegis-interop-net
+
+  edge-triage-router:
+    build:
+      context: ..
+      dockerfile: deploy/docker/Dockerfile
+      target: prod-runtime
+      args:
+        AEGIS_SERVICE_NAME: edge-triage-router
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      <<: *aegis-interop-prod-env
+      AEGIS_SERVICE_NAME: edge-triage-router
+      AEGIS_PORT: "8088"
+      AEGIS_VLLM_BASE_URL: ${AEGIS_VLLM_BASE_URL:-}
+    ports:
+      - "127.0.0.1:${AEGIS_TRIAGE_PORT:-8088}:8088"
+    depends_on:
+      postgres-rls:
+        condition: service_healthy
+      redis-revocation:
+        condition: service_healthy
+      sso-delegation-broker:
+        condition: service_healthy
+    networks:
+      - aegis-interop-net
+
+networks:
+  aegis-interop-net:
+    driver: bridge

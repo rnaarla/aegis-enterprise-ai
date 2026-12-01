@@ -1264,7 +1264,7 @@ def test_cluster_pem_jwks_drain_and_prod_runtime_zero_twin_hardening(
         jwks={"keys": []},
         jwks_url="file:///etc/passwd",
     )
-    with pytest.raises(TokenVerificationError, match="Unsupported JWKS URL scheme"):
+    with pytest.raises(TokenVerificationError, match=r"Unsupported .*URL scheme"):
         bad_scheme_verifier.verify_delegated_jwt(minted_jwt, now_epoch=1_750_000_030)
 
     def _fail_urlopen(_url: str, timeout: float = 3.0) -> Any:

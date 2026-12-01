@@ -233,7 +233,10 @@ class SAML2XMLDSigIdentityProvider:
             )
 
         # 1. Verify cryptographic signature over Exclusive-C14N `<ds:SignedInfo>` BEFORE mutating tree
-        signed_info_c14n = _exc_c14n(signed_info)
+        try:
+            signed_info_c14n = _exc_c14n(signed_info)
+        except etree.LxmlError as exc:
+            raise SAML2VerificationError(f"SAML SignedInfo canonicalization failed: {exc}") from exc
         try:
             sig_bytes = base64.b64decode(sig_val_text)
             if isinstance(self._pub_key, ec.EllipticCurvePublicKey):
@@ -250,9 +253,17 @@ class SAML2XMLDSigIdentityProvider:
         # 2. Enveloped-signature transform: remove `<ds:Signature>` and verify SHA-256 DigestValue
         expected_digest = ref_el.findtext("ds:DigestValue", default="", namespaces=ns).strip()
         root.remove(sig_el)
-        actual_digest = base64.b64encode(hashlib.sha256(_exc_c14n(root)).digest()).decode("ascii")
+        try:
+            root_c14n = _exc_c14n(root)
+        except etree.LxmlError as exc:
+            raise SAML2VerificationError(f"SAML Assertion canonicalization failed: {exc}") from exc
+        actual_digest = base64.b64encode(hashlib.sha256(root_c14n).digest()).decode("ascii")
         if not hmac.compare_digest(expected_digest, actual_digest):
             raise SAML2VerificationError("W3C XML-DSig Reference DigestValue mismatch (tampered XML)")
+        if any(not isinstance(node.tag, str) for node in root.iter()):
+            raise SAML2VerificationError(
+                "XML comments or processing instructions forbidden in SAML Assertion (CVE-2017-11427)"
+            )
 
         # 3. Validate Issuer, Audience, SubjectConfirmationData, Conditions, and Anti-Replay
         issuer_text = root.findtext("s:Issuer", default="", namespaces=ns).strip()

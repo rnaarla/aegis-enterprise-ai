@@ -9,6 +9,7 @@ from typing import Protocol
 import httpx
 from lxml import etree
 
+from aegis_core.egress_guard import validate_outbound_url
 from aegis_core.ports import SOAPEnvelopeHandlerPort
 from aegis_core.resilience import (
     CircuitBreaker,
@@ -64,6 +65,7 @@ class HttpSOAPTransport:
         self._max_attempts = max_attempts
 
     def post_envelope(self, xml_payload: bytes) -> tuple[int, bytes]:
+        safe_url = validate_outbound_url(self._url, allow_loopback=self._transport is not None)
         if self._limiter is not None:
             self._limiter.acquire_or_raise(tenant_id="default", connector="sap_soap")
         headers = {"Content-Type": "application/soap+xml; charset=utf-8"}
@@ -71,7 +73,7 @@ class HttpSOAPTransport:
         def _attempt() -> tuple[int, bytes]:
             try:
                 with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
-                    resp = client.post(self._url, content=xml_payload, headers=headers)
+                    resp = client.post(safe_url, content=xml_payload, headers=headers)
             except httpx.TransportError as exc:
                 raise TransientDependencyError(f"SAP SOAP transport fault: {exc}") from exc
             if resp.status_code == 429:

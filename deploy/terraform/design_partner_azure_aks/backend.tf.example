@@ -1,0 +1,18 @@
+# =============================================================================
+# Production Azure Blob Remote State Backend Example (`backend.hcl`)
+# Copy to `backend.hcl` (never commit tenant/subscription secrets) and run:
+#   terraform init -backend-config=backend.hcl
+#
+# Uses native Azure Storage Blob 60s/infinite lease state locking + Entra ID
+# Workload Identity / OIDC (`use_azuread_auth = true`, shared key disabled) and
+# Key Vault HSM Customer-Managed Key encryption at rest.
+# =============================================================================
+
+resource_group_name  = "rg-aegis-partner-alpha-tfstate"
+storage_account_name = "staegispartnertfstate01"
+container_name       = "tfstate-locked"
+key                  = "enclaves/design-partner-azure-aks/terraform.tfstate"
+subscription_id      = "00000000-0000-0000-0000-000000000002"
+tenant_id            = "00000000-0000-0000-0000-000000000001"
+use_azuread_auth     = true
+use_oidc             = true

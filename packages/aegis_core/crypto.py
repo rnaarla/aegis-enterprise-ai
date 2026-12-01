@@ -12,12 +12,12 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Any
 from urllib import request as urllib_request
-from urllib.parse import urlparse
 
 import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
+from aegis_core.egress_guard import OutboundEgressBlockedError, validate_outbound_url
 from aegis_core.models import (
     ActorClaim,
     AuthorizationDetail,
@@ -267,11 +267,12 @@ class JWKSVerifier:
     def _refresh_remote_jwks(self) -> None:
         if not self._jwks_url:
             return
-        parsed_url = urlparse(self._jwks_url)
-        if parsed_url.scheme not in ("http", "https"):
-            raise TokenVerificationError(f"Unsupported JWKS URL scheme: {parsed_url.scheme!r}")
         try:
-            with urllib_request.urlopen(self._jwks_url, timeout=3.0) as resp:  # noqa: S310
+            safe_url = validate_outbound_url(self._jwks_url, allow_loopback=True)
+        except OutboundEgressBlockedError as exc:
+            raise TokenVerificationError(str(exc)) from exc
+        try:
+            with urllib_request.urlopen(safe_url, timeout=3.0) as resp:  # noqa: S310
                 remote_payload = json.loads(resp.read().decode("utf-8"))
         except Exception as exc:
             raise TokenVerificationError(f"Remote JWKS fetch failed ({self._jwks_url}): {exc}") from exc

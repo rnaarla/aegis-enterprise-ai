@@ -71,21 +71,30 @@ jobs:
           ./apps/admin_portal/node_modules/.bin/tsc --noEmit -p apps/admin_portal/tsconfig.json
           node --experimental-strip-types apps/admin_portal/src/verify_portal.ts
 
-      - name: Lint & Security Audit (ruff + Bandit S rules)
-        run: .venv/bin/ruff check packages services enterprise enterprise_twin benchmarks scripts tests
+      - name: Lint, Security Audit, CycloneDX SBOM & Copyleft License Gate
+        run: |
+          .venv/bin/ruff check packages services enterprise enterprise_twin benchmarks scripts tests
+          PYTHONPATH=packages:services:enterprise:. .venv/bin/python -m scripts.generate_sbom_and_license_report --check
+          npm --prefix apps/admin_portal audit --audit-level=high
 
-      - name: Helm Chart & Multi-Cloud / Design-Partner Terraform Validation
+      - name: Helm Chart & Multi-Cloud (AWS / Azure AKS / GCP GKE) Terraform Validation
         run: |
           helm lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml
           helm lint --strict deploy/helm/aegis -f deploy/helm/aegis/values-demo.yaml
           helm lint --strict deploy/helm/aegis -f deploy/helm/aegis/values-prod-airgap.yaml
           helm lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-design-partner.yaml
+          helm lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-aks.yaml
+          helm lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-gke.yaml
           terraform -chdir=deploy/terraform/aws_airgap_vpc init -backend=false -input=false
           terraform -chdir=deploy/terraform/aws_airgap_vpc validate
           terraform -chdir=deploy/terraform/azure_gov_enclave init -backend=false -input=false
           terraform -chdir=deploy/terraform/azure_gov_enclave validate
           terraform -chdir=deploy/terraform/design_partner_aws_vpc init -backend=false -input=false
           terraform -chdir=deploy/terraform/design_partner_aws_vpc validate
+          terraform -chdir=deploy/terraform/design_partner_azure_aks init -backend=false -input=false
+          terraform -chdir=deploy/terraform/design_partner_azure_aks validate
+          terraform -chdir=deploy/terraform/design_partner_gcp_gke init -backend=false -input=false
+          terraform -chdir=deploy/terraform/design_partner_gcp_gke validate
 
       - name: Verify Hardened Rootless Production & One-Click Demo Container Builds
         run: |

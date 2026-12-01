@@ -1,4 +1,4 @@
-.PHONY: help demo demo-check demo-docker demo-docker-down typecheck typecheck-py typecheck-ts lint test test-unit test-integration test-system test-load test-ts benchmark verify-design-partner gameday-chaos demo-ciso demo-all-12 helm-lint tf-validate verify-all
+.PHONY: help demo demo-check demo-docker demo-docker-down sbom sbom-check typecheck typecheck-py typecheck-ts lint test test-unit test-integration test-system test-load test-ts benchmark verify-design-partner gameday-chaos demo-ciso demo-all-12 helm-lint tf-validate verify-all
 
 PYTHON ?= .venv/bin/python
 MYPY ?= .venv/bin/mypy
@@ -53,6 +53,8 @@ helm-lint:
 	$(HELM) lint --strict deploy/helm/aegis -f deploy/helm/aegis/values-demo.yaml
 	$(HELM) lint --strict deploy/helm/aegis -f deploy/helm/aegis/values-prod-airgap.yaml
 	$(HELM) lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-design-partner.yaml
+	$(HELM) lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-aks.yaml
+	$(HELM) lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-gke.yaml
 	$(HELM) lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-prod-airgap.yaml --set chaosGameday.enabled=true --set gpuInference.enabled=true
 
 tf-validate:
@@ -62,6 +64,16 @@ tf-validate:
 	$(TERRAFORM) -chdir=deploy/terraform/azure_gov_enclave validate
 	$(TERRAFORM) -chdir=deploy/terraform/design_partner_aws_vpc init -backend=false -input=false
 	$(TERRAFORM) -chdir=deploy/terraform/design_partner_aws_vpc validate
+	$(TERRAFORM) -chdir=deploy/terraform/design_partner_azure_aks init -backend=false -input=false
+	$(TERRAFORM) -chdir=deploy/terraform/design_partner_azure_aks validate
+	$(TERRAFORM) -chdir=deploy/terraform/design_partner_gcp_gke init -backend=false -input=false
+	$(TERRAFORM) -chdir=deploy/terraform/design_partner_gcp_gke validate
+
+sbom:
+	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m scripts.generate_sbom_and_license_report
+
+sbom-check:
+	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m scripts.generate_sbom_and_license_report --check
 
 benchmark:
 	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m benchmarks.run_benchmarks
@@ -96,4 +108,4 @@ demo-ciso:
 demo-all-12:
 	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m enterprise_twin.demo_runner.run_full_12_module_pov
 
-verify-all: typecheck lint helm-lint tf-validate verify-design-partner gameday-chaos test
+verify-all: typecheck lint sbom-check helm-lint tf-validate verify-design-partner gameday-chaos test

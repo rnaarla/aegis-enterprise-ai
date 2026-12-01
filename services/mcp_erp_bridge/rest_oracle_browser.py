@@ -22,10 +22,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol, runtime_checkable
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 
+from aegis_core.egress_guard import validate_outbound_url
 from aegis_core.models import AuditEventType, DelegatedTokenClaims
 from aegis_core.ports import AuditLedgerPort
 from aegis_core.resilience import (
@@ -221,14 +222,16 @@ class LegacyRESTBridgeAdapter:
         remaining_args = dict(args)
         rendered_path = path_tmpl
         for placeholder in re.findall(r"\{([A-Za-z0-9_]+)\}", path_tmpl):
-            val = str(remaining_args.pop(placeholder, ""))
+            val = quote(str(remaining_args.pop(placeholder, "")), safe="")
             rendered_path = rendered_path.replace(f"{{{placeholder}}}", val)
 
         headers: dict[str, str] = {"X-Aegis-Subject": claims.sub}
         if "idempotency_key" in remaining_args:
             headers["Idempotency-Key"] = str(remaining_args["idempotency_key"])
 
-        url = f"{self._base_url}{rendered_path}"
+        url = validate_outbound_url(
+            f"{self._base_url}{rendered_path}", allow_loopback=self._transport is not None
+        )
 
         def _attempt() -> dict[str, Any]:
             with httpx.Client(timeout=15.0, transport=self._transport) as client:

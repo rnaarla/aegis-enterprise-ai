@@ -145,9 +145,10 @@ class DeterministicFinancialEmbedder:
             if c_idx is not None:
                 cluster_hits[c_idx] += 1
 
-            _hash_gram_into(vec, tok, hash_span)
-            if prev_tok is not None:
-                _hash_gram_into(vec, f"{prev_tok}_{tok}", hash_span)
+            if hash_span > 0:
+                _hash_gram_into(vec, tok, hash_span)
+                if prev_tok is not None:
+                    _hash_gram_into(vec, f"{prev_tok}_{tok}", hash_span)
             prev_tok = tok
 
         for c_idx, hits in enumerate(cluster_hits):

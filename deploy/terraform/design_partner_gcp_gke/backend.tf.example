@@ -1,0 +1,13 @@
+# =============================================================================
+# Production GCS Remote State Backend Configuration Example (`backend.hcl`)
+# Copy to `backend.hcl` (never commit sensitive project/key identifiers) and run:
+#   terraform init -backend-config=backend.hcl
+#
+# GCS enforces atomic `.tflock` object-generation precondition locking natively
+# without external lock databases, backed by Cloud KMS CMEK encryption.
+# =============================================================================
+
+bucket                      = "aegis-partner-alpha-tfstate-us-central1"
+prefix                      = "enclaves/design-partner-gcp-gke"
+kms_encryption_key          = "projects/aegis-partner-alpha-prod/locations/us-central1/keyRings/aegis-tfstate-kr/cryptoKeys/aegis-tfstate-kek"
+impersonate_service_account = "tf-enclave-deployer@aegis-partner-alpha-prod.iam.gserviceaccount.com"
