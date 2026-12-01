@@ -14,23 +14,34 @@
 
 ---
 
-## One-Click Guided Buyer & Operating-Partner Demo
+## How to Run Your Demo at `$0.00`
 
-Evaluate all 12 modules interactively in your browser (`/ui`) with **zero external API keys or `.env` setup**. Every screen discloses what executes against live kernel primitives versus what is simulated by the Meridian twin; see [`docs/DEMO_WALKTHROUGH.md`](docs/DEMO_WALKTHROUGH.md) for the **8–10 minute presenter script** and **honest boundary disclosure table**.
+Evaluate all 12 modules interactively in your browser (`/ui`) with **zero external API keys, cloud charges, or `.env` setup**. Every screen discloses what executes against live kernel primitives versus what is simulated by the Meridian twin; see [`docs/DEMO_WALKTHROUGH.md`](docs/DEMO_WALKTHROUGH.md) for the **8–10 minute presenter script** and **honest boundary disclosure table**.
 
+### 1. Instant Guided Buyer UI on Your Laptop (Real PostgreSQL `FORCE RLS`, Zero Docker Required)
 ```bash
-# Option A — Zero-Docker 1-command launcher ($0.00; auto-starts Unix-socket Postgres FORCE RLS if initdb is present)
-make demo                  # Opens http://127.0.0.1:8080/ui  (run `make demo-check` for a 2s JSON smoke preflight)
-
-# Option B — Full-Stack Docker Compose ($0.00; pgvector PG17 NOBYPASSRLS + Valkey 8.0 + rootless UID 65532 workbench)
-make demo-docker           # Opens http://127.0.0.1:8080/ui  (tear down cleanly with `make demo-docker-down`)
-
-# Option C — Local Kubernetes GKE-Parity Enclave ($0.00 via kind/minikube; 8 prod-runtime pods + GKE WI + PG17 FORCE RLS + Valkey 8)
-make demo-k8s-gke-local    # Pinned to local context `aegis-gke-local` (tear down via `make demo-k8s-gke-local-down`)
+git clone https://github.com/rnaarla/aegis-enterprise-ai.git
+cd aegis-enterprise-ai
+python3 -m venv .venv && .venv/bin/pip install -r requirements.lock && .venv/bin/pip install --no-deps -e .
+make demo
+# Opens http://127.0.0.1:8080/ui (auto-starts local Unix-socket Postgres FORCE RLS if initdb is installed, else disclosed In-Memory Fallback)
+# Optional 2s JSON preflight: make demo-check
+# Optional Docker Compose stack (pgvector PG17 NOBYPASSRLS + Valkey 8.0 + UID 65532 workbench): make demo-docker
 ```
 
-* **Zero-Dollar ($0.00) Cloud Sandboxes:** Launch in [GitHub Codespaces Free Tier](https://codespaces.new/rnaarla/aegis-enterprise-ai?quickstart=1) ([`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json), includes real PostgreSQL `FORCE RLS`), deploy a 24/7 preview via [Render Free Blueprint](https://render.com/deploy?repo=https://github.com/rnaarla/aegis-enterprise-ai) ([`render.yaml`](render.yaml)), or push to a zero-card **Hugging Face Free Docker Space** (`2 vCPU / 16 GB RAM`, [`deploy/spaces/README.md`](deploy/spaces/README.md)).
-* **Instant State Reset:** Click **Reset Demo State** in `/ui` or call `POST /v1/demo/reset` between sessions.
+### 2. Local Kubernetes GKE-Parity Cluster (`$0.00` via `kind` or `minikube` — Start Docker Desktop First)
+Deploys all **8 rootless `UID 65532` `prod-runtime` Kubernetes pods** (`AEGIS_DEMO_TWIN_ENABLED=false`) with GKE Workload Identity `ServiceAccount` annotations, `NetworkPolicy`, `PodDisruptionBudget`, `pgvector:pg17` (`FORCE ROW LEVEL SECURITY` + `NOBYPASSRLS`), and `Valkey 8.0` (`noeviction`) into an isolated local cluster (`aegis-gke-local`, pinned via `--context` so existing kubeconfig contexts are never touched):
+```bash
+open -a Docker             # macOS: wait ~15s for Docker Desktop daemon to start (`kind` or `minikube` supported)
+make demo-k8s-gke-local    # Builds prod-runtime image, boots `aegis-gke-local`, and installs Helm GKE-parity overlay
+make demo-k8s-gke-local-down   # Tear down anytime to free local RAM ($0.00)
+```
+
+### 3. Shareable Public HTTPS URL for Remote Buyers (`$0.00`)
+* **GitHub Codespaces Free Tier (Includes Real PostgreSQL `FORCE RLS`):** Open [`https://codespaces.new/rnaarla/aegis-enterprise-ai?quickstart=1`](https://codespaces.new/rnaarla/aegis-enterprise-ai?quickstart=1) ([`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json)), run `make demo`, and forward port `8080`.
+* **Render 24/7 Free Blueprint:** Open [`https://render.com/deploy?repo=https://github.com/rnaarla/aegis-enterprise-ai`](https://render.com/deploy?repo=https://github.com/rnaarla/aegis-enterprise-ai) (uses [`render.yaml`](render.yaml) `plan: free`, or Railway via [`railway.json`](railway.json)).
+* **Hugging Face Free Docker Space (`2 vCPU / 16 GB RAM`, No Card Required):** Follow the 3-line push steps in [`deploy/spaces/README.md`](deploy/spaces/README.md).
+* **Instant State Reset:** Click **Reset Demo State** in `/ui` or call `POST /v1/demo/reset` between buyer sessions.
 
 ---
 
