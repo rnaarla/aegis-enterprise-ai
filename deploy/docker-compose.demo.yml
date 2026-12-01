@@ -5,7 +5,7 @@
 #   1. postgres-rls         : pgvector PG17 with `FORCE ROW LEVEL SECURITY` and
 #                             non-superuser runtime role `aegis_service_user`
 #                             (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`).
-#   2. redis-revocation     : Redis 7.4 Alpine for JTI revocation & DPoP nonces.
+#   2. redis-revocation     : Valkey 8.0 Alpine (BSD-3-Clause) for JTI revocation & DPoP nonces.
 #   3. aegis-demo-workbench : Rootless (`65532:65532`), read-only container
 #                             serving the guided buyer walkthrough at `/ui`.
 #
@@ -34,13 +34,13 @@ services:
       retries: 10
 
   redis-revocation:
-    image: redis:7.4-alpine
+    image: valkey/valkey:8.0-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    command: ["valkey-server", "--appendonly", "yes"]
     networks:
       - aegis-demo-bridge
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10

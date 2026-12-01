@@ -106,8 +106,8 @@ def test_cyclonedx_1_5_structure_and_all_49_python_plus_npm_packages_accounted_f
 
     meta_comp = cast(dict[str, Any], sbom_doc["metadata"]["component"])
     assert meta_comp["name"] == "aegis-enterprise-ai"
-    assert meta_comp["version"] == "0.3.0"
-    assert meta_comp["purl"] == "pkg:generic/aegis-enterprise-ai@0.3.0"
+    assert meta_comp["version"] == "0.3.1"
+    assert meta_comp["purl"] == "pkg:generic/aegis-enterprise-ai@0.3.1"
 
     expected_pypi: dict[str, str] = {}
     for raw_line in REQUIREMENTS_LOCK_PATH.read_text(encoding="utf-8").splitlines():
@@ -327,5 +327,44 @@ def test_security_contributing_and_changelog_documents_cover_mandatory_policies(
 
     changelog_text = CHANGELOG_MD_PATH.read_text(encoding="utf-8")
     assert "Keep a Changelog" in changelog_text
-    for release_hdr in ("## [0.3.0]", "## [0.2.0]", "## [0.1.0]"):
+    for release_hdr in ("## [0.3.1]", "## [0.3.0]", "## [0.2.0]", "## [0.1.0]"):
         assert release_hdr in changelog_text, f"CHANGELOG.md missing version section {release_hdr!r}"
+
+    # Enforce lockstep SemVer across pyproject.toml, Chart.yaml, zarf.yaml, and SBOM generator
+    import tomllib
+
+    pyproject_ver = str(
+        tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    )
+    chart_doc = cast(
+        dict[str, Any],
+        yaml.safe_load((REPO_ROOT / "deploy" / "helm" / "aegis" / "Chart.yaml").read_text(encoding="utf-8")),
+    )
+    zarf_doc = cast(
+        dict[str, Any],
+        yaml.safe_load((REPO_ROOT / "deploy" / "zarf" / "zarf.yaml").read_text(encoding="utf-8")),
+    )
+    assert pyproject_ver == "0.3.1"
+    assert str(chart_doc["version"]) == pyproject_ver
+    assert str(chart_doc["appVersion"]) == pyproject_ver
+    assert str(zarf_doc["metadata"]["version"]) == pyproject_ver
+    assert str(zarf_doc["components"][0]["charts"][0]["version"]) == pyproject_ver
+
+    # Enforce OSI-permissive Valkey 8.0 (BSD-3-Clause) over RSALv2/SSPLv1 Redis >=7.4 in self-hosted manifests
+    for rel_manifest in (
+        "deploy/docker-compose.yml",
+        "deploy/docker-compose.demo.yml",
+        "deploy/docker-compose.design-partner.yml",
+        "deploy/docker-compose.interop.yml",
+        "deploy/zarf/zarf.yaml",
+    ):
+        txt = (REPO_ROOT / rel_manifest).read_text(encoding="utf-8")
+        assert "redis:7.4" not in txt, f"{rel_manifest} must use BSD-3-Clause valkey:8.0 instead of redis:7.4"
+        assert "valkey/valkey:8.0-alpine" in txt
+
+
+def test_local_k8s_gke_parity_preflight_renders_workload_identity_and_non_twin_pods() -> None:
+    """Verifies $0 GKE-parity Helm overlay renders 8 UID-65532 pods & GKE WI ServiceAccounts."""
+    from scripts.run_local_k8s_gke_demo import main as gke_local_main
+
+    assert gke_local_main(["--preflight-only"]) == 0

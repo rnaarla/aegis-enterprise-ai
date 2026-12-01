@@ -1,8 +1,8 @@
 kind: ZarfPackageConfig
 metadata:
   name: aegis-enterprise-ai-airgap
-  description: "Zero-Egress Disconnected Bundle: 8 Aegis Services, RLS Vector Store, Redis & Quantized vLLM"
-  version: 0.2.0
+  description: "Zero-Egress Disconnected Bundle: 8 Aegis Services, RLS Vector Store, Valkey 8 & Quantized vLLM"
+  version: 0.3.1
   architecture: amd64
 
 components:
@@ -11,7 +11,7 @@ components:
     charts:
       - name: aegis
         namespace: aegis-system
-        version: 0.2.0
+        version: 0.3.1
         localPath: ../helm/aegis
         valuesFiles:
           - ../helm/aegis/values-prod-airgap.yaml
@@ -25,5 +25,5 @@ components:
       - registry.internal.meridian.fin/aegis/finops-telemetry@sha256:56d657bec584ce19cfd9a328247f9db058f14240730ba973908c7660ba8c9888
       - registry.internal.meridian.fin/aegis/admin-control-plane@sha256:e9f488814d895d7786c09c8e4dc9f3596417fd564b910eed499ebcc177b0f661
       - pgvector/pgvector:pg17@sha256:4008b8fa03031e4cfb3005971a0ee55e1711904c85ae770201480d640a4ed25e
-      - redis:7.4-alpine@sha256:d8f4437dc33fd63a2ab274cf4db60df0245cca24819334e203d80304809fbe1f
+      - valkey/valkey:8.0-alpine@sha256:b01ef5fb6d14cfca51ed6152bfbc7118bef11a731c8398e3ea31d2ce3313efde
       - vllm/vllm-openai:v0.7.2@sha256:4d657ca232b43528c8f9a032e276156725b0510bbea410203d5f07ff4065ea25

@@ -3,6 +3,8 @@ global:
   airGapped: false
   tenantId: meridian-fin
   imageRegistry: registry.internal.meridian.fin/aegis
+  localImageOverride: ""
+  imagePullPolicy: IfNotPresent
 
 networkPolicy:
   enabled: true
@@ -58,6 +60,7 @@ secrets:
 
 serviceAccounts:
   irsaRoleArns: {}
+  annotations: {}
 
 resourceGuardrails:
   enabled: true

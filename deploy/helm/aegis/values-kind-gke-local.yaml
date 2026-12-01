@@ -1,0 +1,122 @@
+# =============================================================================
+# Zero-Dollar Local Kubernetes (kind / minikube) GKE-Parity Overlay
+# Layer on top of `values.yaml` + `values-gke.yaml`:
+#   helm upgrade --install aegis deploy/helm/aegis -n aegis-system \
+#     -f deploy/helm/aegis/values.yaml \
+#     -f deploy/helm/aegis/values-gke.yaml \
+#     -f deploy/helm/aegis/values-kind-gke-local.yaml
+#
+# Preserves GKE Workload Identity annotations, rootless UID 65532 `prod-runtime`
+# pods (`enterpriseTwin.enabled: false`), NetworkPolicy, PodDisruptionBudget,
+# ResourceQuota & LimitRange while disabling external CRDs (Istio, Kyverno,
+# Prometheus Operator) and physical GPU nodes so a local laptop cluster boots
+# all 8 services cleanly at $0.00 cloud spend.
+# =============================================================================
+global:
+  environment: gke-parity-local
+  airGapped: true
+  tenantId: partner-alpha
+  localImageOverride: "aegis-prod-runtime:local"
+  imagePullPolicy: Never
+
+enterpriseTwin:
+  enabled: false
+
+zeroTrustMesh:
+  enabled: false
+
+supplyChain:
+  kyvernoPolicyEnabled: false
+
+sreOperability:
+  pdbEnabled: true
+  hpaEnabled: false
+  prometheusRulesEnabled: false
+  serviceMonitorEnabled: false
+
+gpuInference:
+  enabled: false
+
+networkPolicy:
+  enabled: true
+  denyAllPublicEgress: true
+  allowedInternalCidrs:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+
+resourceGuardrails:
+  enabled: true
+  quota:
+    requestsCpu: "8"
+    requestsMemory: 8Gi
+    limitsCpu: "16"
+    limitsMemory: 16Gi
+    requestsGpu: "0"
+    pods: "32"
+    persistentVolumeClaims: "4"
+
+secrets:
+  create: true
+  postgresDsn: "postgresql://aegis_service_user:aegis_gke_local_rls_pwd@postgres-rls.aegis-system.svc.cluster.local:5432/aegis"
+  redisUrl: "redis://valkey-revocation.aegis-system.svc.cluster.local:6379/0"
+  upstreamOidcIssuer: "http://oidc-jwks-stub.aegis-system.svc.cluster.local:8080"
+  upstreamOidcJwksUrl: "http://oidc-jwks-stub.aegis-system.svc.cluster.local:8080/.well-known/jwks.json"
+  brokerJwksUrl: "http://aegis-sso-broker.aegis-system.svc.cluster.local:8081/.well-known/jwks.json"
+  sapSoapEndpointUrl: "https://sap-qas.partner-alpha.internal/sap/bc/srt/rfc"
+
+ssoBroker:
+  replicas: 1
+  maxUnavailable: 0
+  oidcIssuerUrl: "http://aegis-sso-broker.aegis-system.svc.cluster.local:8081"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+secureRag:
+  replicas: 1
+  maxUnavailable: 0
+  offlineEmbeddings: true
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
+
+platformServices:
+  - name: mcp-erp-bridge
+    port: 8085
+    replicas: 1
+    maxUnavailable: 0
+    digest: sha256:be22f21327ac70ea612692bb801dfd0cb424c316a898ccc1864c87d5e7127b80
+  - name: pii-unmasking-proxy
+    port: 8086
+    replicas: 1
+    maxUnavailable: 0
+    digest: sha256:de1b1f0d02f3bf09fd6a1c0150206ce033c34d2b50ee98e5054bfee0ce542695
+  - name: temporal-approval-gate
+    port: 8087
+    replicas: 1
+    maxUnavailable: 0
+    digest: sha256:8e8b99ce08b6d8f0bb6b48682f2cce43e5829157bd2d68eab4e7f103faf3cc41
+  - name: edge-triage-router
+    port: 8088
+    replicas: 1
+    maxUnavailable: 0
+    digest: sha256:5579b3fa89db3ed329b792d7e88cfa85b7651a0ad1585138403c5671dd5cb749
+  - name: finops-telemetry
+    port: 8089
+    replicas: 1
+    maxUnavailable: 0
+    digest: sha256:56d657bec584ce19cfd9a328247f9db058f14240730ba973908c7660ba8c9888
+  - name: admin-control-plane
+    port: 8092
+    replicas: 1
+    maxUnavailable: 0
+    digest: sha256:e9f488814d895d7786c09c8e4dc9f3596417fd564b910eed499ebcc177b0f661

@@ -85,6 +85,8 @@ jobs:
           helm lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-design-partner.yaml
           helm lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-aks.yaml
           helm lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-gke.yaml
+          helm lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-gke.yaml -f deploy/helm/aegis/values-kind-gke-local.yaml
+          PYTHONPATH=packages:services:enterprise:. .venv/bin/python -m scripts.run_local_k8s_gke_demo --preflight-only
           terraform -chdir=deploy/terraform/aws_airgap_vpc init -backend=false -input=false
           terraform -chdir=deploy/terraform/aws_airgap_vpc validate
           terraform -chdir=deploy/terraform/azure_gov_enclave init -backend=false -input=false

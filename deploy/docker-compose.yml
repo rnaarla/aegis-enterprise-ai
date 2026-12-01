@@ -25,9 +25,9 @@ services:
       retries: 10
 
   redis-revocation:
-    image: redis:7.4-alpine
+    image: valkey/valkey:8.0-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    command: ["valkey-server", "--appendonly", "yes"]
     networks:
       - aegis-internal
 

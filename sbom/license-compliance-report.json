@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "project": {
     "name": "aegis-enterprise-ai",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "core_license": "Apache-2.0",
     "enterprise_extension_license": "Commercial (enterprise/LICENSE.ENTERPRISE)"
   },

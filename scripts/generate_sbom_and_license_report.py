@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 PROJECT_NAME = "aegis-enterprise-ai"
-PROJECT_VERSION = "0.3.0"
+PROJECT_VERSION = "0.3.1"
 CYCLONEDX_FILENAME = "aegis-cyclonedx-1.5.sbom.json"
 LICENSE_REPORT_FILENAME = "license-compliance-report.json"
 

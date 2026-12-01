@@ -8,7 +8,7 @@
 #   Upstream OSS Backing Infrastructure:
 #     1. postgres-rls       : pgvector/pgvector:pg17 (`FORCE ROW LEVEL SECURITY`
 #                             + `NOSUPERUSER NOBYPASSRLS` `aegis_service_user`)
-#     2. redis-revocation   : redis:7.4-alpine (`noeviction` JTI & DPoP nonces)
+#     2. redis-revocation   : valkey/valkey:8.0-alpine (`noeviction` JTI & DPoP nonces)
 #     3. keycloak-idp       : quay.io/keycloak/keycloak:26.0 (live RS256 OIDC
 #                             JWKS discovery importing `meridian` realm)
 #     4. temporal-server    : temporalio/auto-setup:1.25.2 (gRPC 7233 workflow engine)
@@ -42,13 +42,13 @@ services:
       retries: 15
 
   redis-revocation:
-    image: redis:7.4-alpine
+    image: valkey/valkey:8.0-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    command: ["valkey-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     networks:
       - aegis-interop-net
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10

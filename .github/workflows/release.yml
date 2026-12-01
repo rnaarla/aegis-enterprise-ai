@@ -67,6 +67,13 @@ jobs:
         run: |
           mkdir -p dist
           VERSION_CLEAN="${REF_NAME#v}"
+          if [[ "${REF_NAME}" == v* ]]; then
+            CHART_VER=$(.venv/bin/python -c 'import yaml; print(yaml.safe_load(open("deploy/helm/aegis/Chart.yaml"))["version"])')
+            if [[ "${CHART_VER}" != "${VERSION_CLEAN}" ]]; then
+              echo "Chart.yaml version (${CHART_VER}) does not match release tag (${VERSION_CLEAN})" >&2
+              exit 1
+            fi
+          fi
           git archive --format=tar.gz --prefix="aegis-enterprise-ai-${VERSION_CLEAN}/" \
             -o "dist/aegis-enterprise-ai-${VERSION_CLEAN}.tar.gz" HEAD
           helm lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml

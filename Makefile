@@ -1,4 +1,4 @@
-.PHONY: help demo demo-check demo-docker demo-docker-down sbom sbom-check typecheck typecheck-py typecheck-ts lint test test-unit test-integration test-system test-load test-ts benchmark verify-design-partner gameday-chaos demo-ciso demo-all-12 helm-lint tf-validate verify-all
+.PHONY: help demo demo-check demo-docker demo-docker-down demo-k8s-gke-local demo-k8s-gke-local-check demo-k8s-gke-local-down sbom sbom-check typecheck typecheck-py typecheck-ts lint test test-unit test-integration test-system test-load test-ts benchmark verify-design-partner gameday-chaos demo-ciso demo-all-12 helm-lint tf-validate verify-all
 
 PYTHON ?= .venv/bin/python
 MYPY ?= .venv/bin/mypy
@@ -37,6 +37,15 @@ demo-docker:
 demo-docker-down:
 	docker compose -f deploy/docker-compose.demo.yml down -v
 
+demo-k8s-gke-local:
+	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m scripts.run_local_k8s_gke_demo
+
+demo-k8s-gke-local-check:
+	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m scripts.run_local_k8s_gke_demo --preflight-only
+
+demo-k8s-gke-local-down:
+	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m scripts.run_local_k8s_gke_demo --down
+
 typecheck-py:
 	PYTHONPATH=$(PYTHONPATH) $(MYPY) --strict packages services enterprise enterprise_twin benchmarks scripts tests
 
@@ -55,6 +64,7 @@ helm-lint:
 	$(HELM) lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-design-partner.yaml
 	$(HELM) lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-aks.yaml
 	$(HELM) lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-gke.yaml
+	$(HELM) lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-gke.yaml -f deploy/helm/aegis/values-kind-gke-local.yaml
 	$(HELM) lint --strict deploy/helm/aegis -f deploy/helm/aegis/values.yaml -f deploy/helm/aegis/values-prod-airgap.yaml --set chaosGameday.enabled=true --set gpuInference.enabled=true
 
 tf-validate:

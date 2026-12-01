@@ -87,7 +87,84 @@ variable "secops_alert_email" {
   description = "Primary SecOps / SIEM notification email for Break-Glass & enclave alerts"
 }
 
+variable "enable_project_apis" {
+  type        = bool
+  default     = true
+  description = "Enable required Google Cloud service APIs prior to provisioning enclave resources"
+}
+
+variable "sandbox_ephemeral_mode" {
+  type        = bool
+  default     = false
+  description = "Set true ONLY for temporary confirmatory diligence sandboxes so WORM retention locks and deletion_protection do not block terraform destroy"
+}
+
+variable "enable_gpu_pool" {
+  type        = bool
+  default     = true
+  description = "Provision the tainted g2-standard-8 NVIDIA L4 GPU node pool (set false for CPU-only sandboxes or projects with 0 L4 GPU quota)"
+}
+
+variable "enable_private_endpoint" {
+  type        = bool
+  default     = true
+  description = "Disable public IP on GKE control-plane endpoint (set false + operator_authorized_cidr for direct kubectl/helm without an IAP bastion)"
+}
+
+variable "operator_authorized_cidr" {
+  type        = string
+  default     = ""
+  description = "Optional /32 operator workstation CIDR permitted to reach GKE master when enable_private_endpoint = false"
+}
+
+variable "db_migrator_password" {
+  type        = string
+  sensitive   = true
+  default     = "CHANGE_ME_VIA_TFVARS_OR_SECRET_MANAGER"
+  description = "Initial bootstrap password for DDL schema owner role aegis_migrator"
+}
+
+variable "db_service_user_password" {
+  type        = string
+  sensitive   = true
+  default     = "CHANGE_ME_VIA_TFVARS_OR_SECRET_MANAGER"
+  description = "Initial password for non-superuser NOBYPASSRLS runtime role aegis_service_user"
+}
+
+data "google_project" "current" {
+  project_id = var.project_id
+}
+
 locals {
+  required_googleapis = toset([
+    "artifactregistry.googleapis.com",
+    "binaryauthorization.googleapis.com",
+    "cloudkms.googleapis.com",
+    "compute.googleapis.com",
+    "container.googleapis.com",
+    "logging.googleapis.com",
+    "monitoring.googleapis.com",
+    "redis.googleapis.com",
+    "secretmanager.googleapis.com",
+    "servicenetworking.googleapis.com",
+    "sqladmin.googleapis.com",
+    "storage.googleapis.com",
+  ])
+
+  cmek_service_agents = {
+    gke               = "serviceAccount:service-${data.google_project.current.number}@container-engine-robot.iam.gserviceaccount.com"
+    cloudsql          = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-cloud-sql.iam.gserviceaccount.com"
+    memorystore_redis = "serviceAccount:service-${data.google_project.current.number}@cloud-redis.iam.gserviceaccount.com"
+    artifact_registry = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-artifactregistry.iam.gserviceaccount.com"
+    cloud_storage     = "serviceAccount:service-${data.google_project.current.number}@gs-project-accounts.iam.gserviceaccount.com"
+    secret_manager    = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-secretmanager.iam.gserviceaccount.com"
+  }
+
+  authorized_master_cidrs = compact([
+    var.vpc_cidr,
+    var.operator_authorized_cidr,
+  ])
+
   common_labels = {
     platform   = "aegis-enterprise-ai"
     enclave    = var.name_prefix
@@ -140,12 +217,24 @@ locals {
 }
 
 # -----------------------------------------------------------------------------
+# Google Cloud API Enablement & KMS Service-Agent CMEK Grants
+# -----------------------------------------------------------------------------
+
+resource "google_project_service" "required_apis" {
+  for_each           = var.enable_project_apis ? local.required_googleapis : toset([])
+  project            = var.project_id
+  service            = each.value
+  disable_on_destroy = false
+}
+
+# -----------------------------------------------------------------------------
 # Cloud KMS Key Ring & 90-Day Auto-Rotating HSM Envelope KEK
 # -----------------------------------------------------------------------------
 
 resource "google_kms_key_ring" "enclave" {
-  name     = "${var.name_prefix}-enclave-kr"
-  location = var.gcp_region
+  name       = "${var.name_prefix}-enclave-kr"
+  location   = var.gcp_region
+  depends_on = [google_project_service.required_apis]
 }
 
 resource "google_kms_crypto_key" "enclave_kek" {
@@ -164,6 +253,55 @@ resource "google_kms_crypto_key" "enclave_kek" {
   lifecycle {
     prevent_destroy = true
   }
+}
+
+resource "google_kms_crypto_key_iam_member" "service_agents_cmek" {
+  for_each      = local.cmek_service_agents
+  crypto_key_id = google_kms_crypto_key.enclave_kek.id
+  role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
+  member        = each.value
+}
+
+# -----------------------------------------------------------------------------
+# Private CMEK Artifact Registry & Binary Authorization Enclave Policy
+# -----------------------------------------------------------------------------
+
+resource "google_artifact_registry_repository" "aegis_enclave" {
+  location      = var.gcp_region
+  repository_id = "aegis-enclave"
+  description   = "Private zero-egress OCI container repository for Aegis prod-runtime images"
+  format        = "DOCKER"
+  kms_key_name  = google_kms_crypto_key.enclave_kek.id
+  labels        = local.common_labels
+
+  depends_on = [
+    google_project_service.required_apis,
+    google_kms_crypto_key_iam_member.service_agents_cmek,
+  ]
+}
+
+resource "google_binary_authorization_policy" "enclave_policy" {
+  project                       = var.project_id
+  global_policy_evaluation_mode = "ENABLE"
+
+  default_admission_rule {
+    evaluation_mode  = "ALWAYS_DENY"
+    enforcement_mode = "ENFORCED_BLOCK_AND_AUDIT_LOG"
+  }
+
+  admission_whitelist_patterns {
+    name_pattern = "gcr.io/gke-release/*"
+  }
+
+  admission_whitelist_patterns {
+    name_pattern = "gke.gcr.io/*"
+  }
+
+  admission_whitelist_patterns {
+    name_pattern = "${var.gcp_region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.aegis_enclave.repository_id}/*"
+  }
+
+  depends_on = [google_project_service.required_apis]
 }
 
 # -----------------------------------------------------------------------------
@@ -334,7 +472,7 @@ resource "google_container_cluster" "aegis" {
   networking_mode          = "VPC_NATIVE"
   remove_default_node_pool = true
   initial_node_count       = 1
-  deletion_protection      = true
+  deletion_protection      = !var.sandbox_ephemeral_mode
 
   release_channel {
     channel = "REGULAR"
@@ -347,14 +485,17 @@ resource "google_container_cluster" "aegis" {
 
   private_cluster_config {
     enable_private_nodes    = true
-    enable_private_endpoint = true
+    enable_private_endpoint = var.enable_private_endpoint
     master_ipv4_cidr_block  = var.gke_master_ipv4_cidr
   }
 
   master_authorized_networks_config {
-    cidr_blocks {
-      cidr_block   = var.vpc_cidr
-      display_name = "enclave-internal-vpc-only"
+    dynamic "cidr_blocks" {
+      for_each = local.authorized_master_cidrs
+      content {
+        cidr_block   = cidr_blocks.value
+        display_name = cidr_blocks.value == var.vpc_cidr ? "enclave-internal-vpc" : "operator-authorized-cidr"
+      }
     }
   }
 
@@ -393,6 +534,12 @@ resource "google_container_cluster" "aegis" {
   }
 
   resource_labels = local.common_labels
+
+  depends_on = [
+    google_project_service.required_apis,
+    google_kms_crypto_key_iam_member.service_agents_cmek,
+    google_binary_authorization_policy.enclave_policy,
+  ]
 }
 
 resource "google_container_node_pool" "core_cpu" {
@@ -434,6 +581,7 @@ resource "google_container_node_pool" "core_cpu" {
 }
 
 resource "google_container_node_pool" "vllm_l4_gpu" {
+  count      = var.enable_gpu_pool ? 1 : 0
   name       = "${var.name_prefix}-l4-gpu-pool"
   location   = var.gcp_region
   cluster    = google_container_cluster.aegis.name
@@ -529,18 +677,18 @@ resource "google_sql_database_instance" "postgres_rls" {
   name                = "${var.name_prefix}-pg17-rls"
   region              = var.gcp_region
   database_version    = "POSTGRES_17"
-  deletion_protection = true
+  deletion_protection = !var.sandbox_ephemeral_mode
   encryption_key_name = google_kms_crypto_key.enclave_kek.id
 
   settings {
-    tier                        = "db-custom-4-16384"
+    tier                        = var.sandbox_ephemeral_mode ? "db-custom-2-8192" : "db-custom-4-16384"
     edition                     = "ENTERPRISE"
-    availability_type           = "REGIONAL"
+    availability_type           = var.sandbox_ephemeral_mode ? "ZONAL" : "REGIONAL"
     disk_type                   = "PD_SSD"
     disk_size                   = 100
     disk_autoresize             = true
     disk_autoresize_limit       = 1000
-    deletion_protection_enabled = true
+    deletion_protection_enabled = !var.sandbox_ephemeral_mode
 
     ip_configuration {
       ipv4_enabled                                  = false
@@ -590,12 +738,27 @@ resource "google_sql_database_instance" "postgres_rls" {
     user_labels = local.common_labels
   }
 
-  depends_on = [google_service_networking_connection.private_service_access]
+  depends_on = [
+    google_service_networking_connection.private_service_access,
+    google_kms_crypto_key_iam_member.service_agents_cmek,
+  ]
 }
 
 resource "google_sql_database" "aegis" {
   name     = "aegis"
   instance = google_sql_database_instance.postgres_rls.name
+}
+
+resource "google_sql_user" "aegis_migrator" {
+  name     = "aegis_migrator"
+  instance = google_sql_database_instance.postgres_rls.name
+  password = var.db_migrator_password
+}
+
+resource "google_sql_user" "aegis_service_user" {
+  name     = "aegis_service_user"
+  instance = google_sql_database_instance.postgres_rls.name
+  password = var.db_service_user_password
 }
 
 # -----------------------------------------------------------------------------
@@ -605,8 +768,8 @@ resource "google_sql_database" "aegis" {
 resource "google_redis_instance" "redis_revocation" {
   name                    = "${var.name_prefix}-redis-rev"
   region                  = var.gcp_region
-  tier                    = "STANDARD_HA"
-  memory_size_gb          = 5
+  tier                    = var.sandbox_ephemeral_mode ? "BASIC" : "STANDARD_HA"
+  memory_size_gb          = var.sandbox_ephemeral_mode ? 2 : 5
   redis_version           = "REDIS_7_0"
   auth_enabled            = true
   transit_encryption_mode = "SERVER_AUTHENTICATION"
@@ -618,14 +781,43 @@ resource "google_redis_instance" "redis_revocation" {
     "maxmemory-policy" = "noeviction"
   }
 
-  persistence_config {
-    persistence_mode    = "RDB"
-    rdb_snapshot_period = "TWELVE_HOURS"
+  dynamic "persistence_config" {
+    for_each = var.sandbox_ephemeral_mode ? [] : [1]
+    content {
+      persistence_mode    = "RDB"
+      rdb_snapshot_period = "TWELVE_HOURS"
+    }
   }
 
   labels = local.common_labels
 
-  depends_on = [google_service_networking_connection.private_service_access]
+  depends_on = [
+    google_service_networking_connection.private_service_access,
+    google_kms_crypto_key_iam_member.service_agents_cmek,
+  ]
+}
+
+resource "google_secret_manager_secret" "enclave_runtime_secrets" {
+  for_each  = toset(["postgres-rls-dsn", "redis-revocation-url"])
+  project   = var.project_id
+  secret_id = "${var.name_prefix}-${each.value}"
+  labels    = local.common_labels
+
+  replication {
+    user_managed {
+      replicas {
+        location = var.gcp_region
+        customer_managed_encryption {
+          kms_key_name = google_kms_crypto_key.enclave_kek.id
+        }
+      }
+    }
+  }
+
+  depends_on = [
+    google_project_service.required_apis,
+    google_kms_crypto_key_iam_member.service_agents_cmek,
+  ]
 }
 
 # -----------------------------------------------------------------------------
@@ -636,7 +828,7 @@ resource "google_storage_bucket" "worm_audit_archive" {
   name                        = "${var.project_id}-${var.name_prefix}-worm-ledger"
   location                    = upper(var.gcp_region)
   storage_class               = "STANDARD"
-  force_destroy               = false
+  force_destroy               = var.sandbox_ephemeral_mode
   public_access_prevention    = "enforced"
   uniform_bucket_level_access = true
 
@@ -645,8 +837,8 @@ resource "google_storage_bucket" "worm_audit_archive" {
   }
 
   retention_policy {
-    is_locked        = true
-    retention_period = 220752000 # 7 years (7 * 365 * 86400s)
+    is_locked        = !var.sandbox_ephemeral_mode
+    retention_period = var.sandbox_ephemeral_mode ? 86400 : 220752000 # 24h unlocked in sandbox vs 7y locked in prod
   }
 
   encryption {
@@ -654,6 +846,8 @@ resource "google_storage_bucket" "worm_audit_archive" {
   }
 
   labels = local.common_labels
+
+  depends_on = [google_kms_crypto_key_iam_member.service_agents_cmek]
 }
 
 # -----------------------------------------------------------------------------
@@ -665,7 +859,7 @@ resource "google_logging_project_bucket_config" "enclave_audit_365d" {
   location       = var.gcp_region
   bucket_id      = "${var.name_prefix}-audit-logs-365d"
   retention_days = 365
-  locked         = true
+  locked         = !var.sandbox_ephemeral_mode
 }
 
 resource "google_monitoring_notification_channel" "secops_siem_email" {
@@ -722,9 +916,10 @@ resource "google_billing_budget" "enclave_monthly_guardrail" {
 output "design_partner_gcp_endpoints" {
   value = {
     vpc_id                 = google_compute_network.enclave_vpc.id
+    artifact_registry_repo = "${var.gcp_region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.aegis_enclave.repository_id}"
     gke_cluster_name       = google_container_cluster.aegis.name
     cpu_node_pool_name     = google_container_node_pool.core_cpu.name
-    gpu_node_pool_name     = google_container_node_pool.vllm_l4_gpu.name
+    gpu_node_pool_name     = var.enable_gpu_pool ? google_container_node_pool.vllm_l4_gpu[0].name : null
     workload_identity_pool = "${var.project_id}.svc.id.goog"
     postgres_private_ip    = google_sql_database_instance.postgres_rls.private_ip_address
     redis_host             = google_redis_instance.redis_revocation.host

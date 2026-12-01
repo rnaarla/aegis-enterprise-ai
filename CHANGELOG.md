@@ -5,6 +5,15 @@ All notable changes to **Aegis Enterprise AI** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-01
+
+### Added
+- **Zero-Dollar Local Kubernetes GKE-Parity Harness (`make demo-k8s-gke-local`):** Automated `kind` / `minikube` GKE-parity overlay (`deploy/helm/aegis/values-kind-gke-local.yaml` + `scripts/run_local_k8s_gke_demo.py`) deploying all 8 rootless `UID 65532` `prod-runtime` pods with GKE Workload Identity annotations, `NetworkPolicy`, `PodDisruptionBudget`, PostgreSQL `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), and `Valkey 8.0` at `$0.00` cloud spend.
+- **Zero-Dollar Cloud Buyer Sandboxes:** Added Hugging Face Docker Space zero-card deployment configuration (`deploy/spaces/README.md`) alongside Render Free Blueprint (`render.yaml`) and GitHub Codespaces (`.devcontainer/devcontainer.json`).
+
+### Changed
+- **GCP GKE First-Apply Hardening & Lockstep Version Gate (`REM-04` / `REM-05`):** Added Google Cloud API enablement, Cloud KMS service-agent CMEK IAM bindings, private CMEK Artifact Registry, Binary Authorization enclave policy, Cloud SQL users/Secret Manager secrets, and ephemeral diligence sandbox toggles (`sandbox_ephemeral_mode`, `enable_gpu_pool`, `enable_private_endpoint`) to `deploy/terraform/design_partner_gcp_gke/main.tf`; synchronized `0.3.1` across `pyproject.toml`, `Chart.yaml`, `zarf.yaml`, and SBOM metadata; replaced `redis:7.4-alpine` (`RSALv2`/`SSPLv1`) with OSI-permissive `valkey/valkey:8.0-alpine` (`BSD-3-Clause`) across all Compose and Zarf manifests.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

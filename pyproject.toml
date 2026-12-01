@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aegis-enterprise-ai"
-version = "0.1.0"
+version = "0.3.1"
 description = "Zero-Trust Enterprise AI Control Plane, Runtime & Fortune 500 Solution Accelerator"
 readme = "README.md"
 requires-python = ">=3.12"

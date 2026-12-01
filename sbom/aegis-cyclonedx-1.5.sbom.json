@@ -8,16 +8,16 @@
         {
           "type": "application",
           "name": "aegis-sbom-generator",
-          "version": "0.3.0"
+          "version": "0.3.1"
         }
       ]
     },
     "component": {
       "type": "application",
-      "bom-ref": "pkg:generic/aegis-enterprise-ai@0.3.0",
+      "bom-ref": "pkg:generic/aegis-enterprise-ai@0.3.1",
       "name": "aegis-enterprise-ai",
-      "version": "0.3.0",
-      "purl": "pkg:generic/aegis-enterprise-ai@0.3.0",
+      "version": "0.3.1",
+      "purl": "pkg:generic/aegis-enterprise-ai@0.3.1",
       "licenses": [
         {
           "license": {
